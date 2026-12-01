@@ -13,7 +13,9 @@ and the product's own state for them in auth.db, in the load order of conversati
    resync reads it, on the clock of T (`ConversationSync.resync`), with the time each open chat's owner took it.
 `reset` removes the seed's conversations (found by their uuids) with everything in them, its contacts, and their rows in
 auth.db. The inboxes, the bot, the labels and the agents stay: they are the product's, a deleted inbox takes whatever
-else it holds, and one made again has a new id, so a repeat build would differ."""
+else it holds, and one made again has a new id, so a repeat build would differ.
+With Chatwoot off for the tenant, as the product decides it (`chatwoot_on`), neither writes anything: the install runs no
+Chatwoot and was never given its passwords, and a feature that is off never stops a build."""
 import asyncio
 import dataclasses
 import json
@@ -30,6 +32,14 @@ from seeder.chats import rows
 MIGRATION = "20260831000000"  # Chatwoot v4.18.0's last migration
 TABLES = ("contacts", "contact_inboxes", "conversations", "messages", "taggings", "reporting_events")
 AUTH_TABLES = ("bridge_threads", "bridge_inbound", "bridge_outbound", "conversation_state", "conversation_draft", "draft_outcome", "compose_text", "agent_turn", "handoff_owed")
+
+
+def chatwoot_on(client_id):
+    """Whether the tenant runs Chatwoot, by the product's own reading of its feature (the console's switch, an operator's
+    TRACIORA_FEATURE_CHATWOOT, a licence)."""
+    from traciora.core.common.client_runtime_config import get_client_runtime_config
+
+    return get_client_runtime_config(client_id).feature_enabled("chatwoot")
 
 
 def chatwoot_dsn():
@@ -214,6 +224,9 @@ def step(cfg, client_id, replace):
     from traciora.core.channels.chatwoot.conversations_store import ConversationStore, Thresholds
     from traciora.core.channels.chatwoot.relay_store import RelayStore
 
+    if not chatwoot_on(client_id):
+        print(f"SEED chats {cfg} skipped: Chatwoot is off for {client_id}")
+        return 0
     built_at = manifest.read(manifest.shop_dsn(client_id))
     if built_at.get("cfg") != cfg:
         raise SystemExit(f"the shop database is built for {built_at.get('cfg')}, not {cfg}")
@@ -290,6 +303,8 @@ def reset(cfg, client_id):
     contacts no other conversation holds, and those conversations' rows in auth.db."""
     from traciora.core.auth.manager import AuthManager
 
+    if not chatwoot_on(client_id):
+        return
     with psycopg.connect(chatwoot_dsn()) as conn:
         guard(conn)
         ids = [r[0] for r in conn.execute("SELECT id FROM conversations WHERE uuid = ANY(%s::uuid[])", (rows.uuids(),))]

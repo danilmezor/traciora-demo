@@ -22,3 +22,16 @@ def test_a_missing_step_is_absent_and_a_broken_one_raises(tmp_path, monkeypatch)
     assert runner.find("erp").step
     with pytest.raises(ModuleNotFoundError, match="seedstep_nowhere"):
         runner.find("broken")
+
+
+def test_chats_write_nothing_while_chatwoot_is_off(monkeypatch):
+    """With Chatwoot off the install holds none of its settings: the step and its reset read none and write nothing."""
+    from seeder import chats
+
+    for name in ("CHATWOOT_DATABASE_URL", "CHATWOOT_DB_PASSWORD", "CHATWOOT_ACCOUNT_ID"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TRACIORA_FEATURE_CHATWOOT", "false")
+    assert chats.step("en", "demo", True) == 0
+    assert chats.reset("en", "demo") is None
+    monkeypatch.setenv("TRACIORA_FEATURE_CHATWOOT", "true")
+    assert chats.chatwoot_on("demo")
