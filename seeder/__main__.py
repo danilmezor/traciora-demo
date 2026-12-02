@@ -1,6 +1,7 @@
 """python -m seeder demo [--cfg en|ru] [--client-id ID] [--at 'YYYY-MM-DD HH:MM'] [--replace]: every step in order.
 python -m seeder reset --cfg en|ru [--client-id ID]: every step's own rows emptied, the last step first.
 python -m seeder <step> --cfg en|ru [--client-id ID] [--replace]: one step; tenant and erp also take --at, erp --seed N.
+python -m seeder clockins [--cfg en|ru] [--client-id ID]: the demo's clock-ins and clock-outs up to now (every 5 minutes).
 python -m seeder clock --cfg en|ru --at 'YYYY-MM-DD HH:MM' [--size full|small]: the psql variables of erp/checks.sql.
 Every command but clock takes --dsn, the shop database (default: seeder.manifest.shop_dsn). seeder/README.md has the
 step contract."""
@@ -54,6 +55,10 @@ def main():
         if name in ("demo",) + BEFORE_ERP:
             sub.add_argument("--at", type=instant, help="the build instant on the home clock (default: now)")
     subs["erp"].add_argument("--seed", type=int, default=1)
+    live = commands.add_parser("clockins", help="clock people in and out up to now (seeder/clockins.sh runs it on a release install)")
+    live.add_argument("--cfg", choices=("en", "ru"), help="default: the build's")
+    live.add_argument("--client-id", default="demo")
+    live.add_argument("--dsn", help="the shop database, as for the steps")
     args = parser.parse_args()
 
     if args.command == "clock":
@@ -71,6 +76,10 @@ def main():
     cfg, client_id = args.cfg, args.client_id
     if args.dsn:
         os.environ["SEED_SHOP_DSN"] = args.dsn
+    if args.command == "clockins":
+        from seeder.core import clockins
+
+        return clockins.run(cfg, client_id)
     if args.command != "reset":
         at = getattr(args, "at", None)
         if at is None and args.command in ("demo",) + BEFORE_ERP:
