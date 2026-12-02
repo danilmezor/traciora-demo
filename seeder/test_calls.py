@@ -123,6 +123,8 @@ def test_the_background_calls_are_whole_and_score_as_the_advisors_sheets_intend(
         assert public["unverified"] == [] and public["call_type"] == c.script.type and public["outcome"] == c.script.outcome
         said = dict(enumerate(text for _, text in c.script.turns))
         assert all(sealed["checks"][x["key"]] in said[x["segment"]] for x in public["checks"])
+        car, job = c.script.ctx["car_model"][""], c.script.job
+        assert not car.startswith(call_bank.NOT_ON.get(job, ("-",))) and (job != "atf_service" or not car.startswith(call_bank.NO_AUTOMATIC_SAID)), (car, job)
         if c.script.type == "new_enquiry":
             scores.setdefault(c.slot, []).append(score)
     assert judged > 2000

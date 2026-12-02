@@ -368,10 +368,10 @@ class Plan:
                 elif what == "kept":
                     same = x["script"].skeleton == "EJ04"
                     self.place(t, site, slot, x["number"], skeleton=("OB01",) if same else None,
-                               same={"ctx": x["script"].ctx, "voice": x["script"].voice} if same else None)
+                               same={"ctx": x["script"].ctx, "voice": x["script"].voice, "job": x["script"].job} if same else None)
                 elif what == "again":
                     self.answered(t, site, slot, "existing_job", x["number"], skeleton=TAKEN_BACK, repeat=True,
-                                  same={"ctx": x["script"].ctx, "voice": x["script"].voice})
+                                  same={"ctx": x["script"].ctx, "voice": x["script"].voice, "job": x["script"].job})
         return sorted(self.out, key=lambda c: (c.start, c.key))
 
 

@@ -23,7 +23,7 @@ Nothing here stops a build or a gate. Each line is a known limit of seed v1, not
 
 ## Needs a bank
 
-- The call bank and the chat bank are not loaded (they need one format for both languages, an assembler and many-seed tests). Out of v1 for that reason: threads `s3-missed-calls` and `s4-call-summary`, jobs `yesterday-three-numbers`, `missed-calls-today` and `my-call-backs`, the call-back points of briefs 1 and 6, the third point of brief 2, card `H-east-waiting`, and the calls named only in call-log notes.
+- The Russian call bank is loaded (2026-12-02: `seeder/core/call_bank.py`, `calls_background.py`), without the seven named Tuesday-morning misses, the two judged auto-fails, assembler rules 4 and 9 and the recognition model. The English call bank and the chat banks are not loaded (they need an assembler and many-seed tests). Still out of v1, and not yet taken back in for Russian for that reason: threads `s3-missed-calls` and `s4-call-summary`, jobs `yesterday-three-numbers`, `missed-calls-today` and `my-call-backs`, the call-back points of briefs 1 and 6, the third point of brief 2, card `H-east-waiting`, and the calls named only in call-log notes.
 - The attachment pool is not built. Three chat lines that were only a file are not loaded, and the replies that mention them remain: English chats 01 and 10 thank for a photo, Russian chat 06 names a voice message. Avatars wait on the same pool.
 - Thread `s4-two-times` is loaded as its note turn only: nothing defines how many visits fit one booking time.
 - Six months of history outside the shop database.

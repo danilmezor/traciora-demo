@@ -28,6 +28,10 @@ CLUTCH_MAKES = {"Lada", "УАЗ", "UAZ", "ГАЗ", "GAZ", "Datsun"}
 CLUTCH_MODELS = ("Nexia", "Matiz", "Logan", "Sandero", "Duster", "Solaris", "Accent", "Rio", "Polo", "Rapid", "Lacetti", "Aveo", "Cruze",
                  "Focus", "Transit", "Boxer", "Ducato", "Sprinter")
 NO_AUTOMATIC_SAID = ("четырнадцатая", "десятка", "семёрка", "Нива", "Буханка", "Газель", "Соболь", "Нексия", "Боксер", "Спринтер")
+# The same for jobs a car's layout rules out, by the model as it is said: no front CV joint on a rear-drive car, no struts, links or
+# air conditioning on one built without them. Wider than rule 7's two lists, and from the same general market knowledge.
+NOT_ON = {"cv_joint": ("семёрка", "Газель", "Соболь", "Спринтер", "Е-класс"), "front_struts": ("семёрка", "Нива", "Буханка", "Патриот", "Газель", "Соболь"),
+          "sway_bar_links": ("семёрка", "Буханка"), "air_conditioning": ("семёрка", "Буханка", "Нива", "десятка", "четырнадцатая")}
 HOURS_IN_DIGITS = {"десять": "10", "одиннадцать": "11", "двенадцать": "12", "девять": "9", "восемь": "8", "семь": "7", "шесть": "6", "пять": "5",
                    "четыре": "4", "три": "3", "два": "2"}
 HOUR_RE = re.compile(r"(?<![а-яё])(" + "|".join(HOURS_IN_DIGITS) + r") (?=(утра|дня|вечера)(?![а-яё]))")
@@ -215,6 +219,17 @@ class Bank:
             total += (r10(lp) if lp >= 10 else lp) * p["qty"]
         return r10(total + sum(fee.get("price", 0) for fee in e.get("fees") or []))
 
+    def share(self, job, day):
+        """A job's share of the calls on a day: air conditioning and batteries follow the year (ledger season.*_curve)."""
+        curve = {"air_conditioning": "season.ac_curve", "battery": "season.battery_curve"}.get(job["key"])
+        return job["lead_share"] * (inputs.value(curve, "ru")[day.month - 1] if curve else 1)
+
+    def beside(self, job, ctx, day):
+        """A job that can come up on this call's car beside its main one: the body and the layout take it, and air conditioning only in the warm months."""
+        return (ctx["cls"] in job["vehicle_classes"] and not ctx["car_model"][""].startswith(NOT_ON.get(job["key"], ("-",)))
+                and (job["key"] != "cv_joint" or ctx.get("car_make") != "БМВ") and self.share(job, day) >= job["lead_share"] / 2
+                and job["key"] not in ("clutch", "atf_service", "timing_belt"))
+
     def duration(self, key):
         h = self.catalogue[key]["ru"]["hours"] if key else 1.0
         return next((text for lim, text in self.forms["durations"] if h <= lim), self.forms["durations"][-1][1])
@@ -253,6 +268,8 @@ class Bank:
         def fits(m, c):
             if m["vehicle_class"] not in job["vehicle_classes"]:
                 return False
+            if c["said"]["nom"].startswith(NOT_ON.get(job["key"], ("-",))) or (job["key"] == "cv_joint" and m["make"] == "BMW"):
+                return False
             timing = {e["timing"] for e in m["engines"]}
             if job["key"] == "timing_belt":
                 return "belt" in timing
@@ -264,6 +281,11 @@ class Bank:
         pool = [x for x in self.models if fits(*x)]
         m, c = self.rnd.choices(pool, weights=[x[0]["share"] for x in pool])[0]
         return m, c, self.rnd.randint(max(m["year_from"], 2003), min(m["year_to"] or 2025, 2025))
+
+    def units(self, company, key):
+        """A company's vehicles the job can be done on: each with its said model."""
+        said = ((u, next(m for m in self.forms["fleet_models"] if m["match"] in u["model"])["said"]) for u in company["fleet"])
+        return [(u, x) for u, x in said if not x["nom"].startswith(NOT_ON.get(key, ("-",)))]
 
     # ---- one call's slots
 
@@ -299,13 +321,12 @@ class Bank:
             vendor_rep=rnd.choice(forms["vendor_rep"]), vendor_name=vendor["name"], _vendor=vendor["id"], objection_probe=None, objection_answer=None,
             time_chosen=None, job_question=None, advisor_heard=None)
         if company:
-            u = rnd.choice(company["fleet"])
+            u, said = rnd.choice(self.units(company, job["key"]))
             unit = forms["units"][str(int(re.sub(r"\D", "", u["unit"]) or 1))]
-            model = next(m for m in forms["fleet_models"] if m["match"] in u["model"])
             tail = re.sub(r"\D", "", u["plate"])[:3]
             ctx.update(company_name=company["name"].replace("Автошкола", "автошкола"), unit={"": unit["nom"], "acc": unit["acc"]},
                        plate_tail_said={"": tail, "acc": tail}, car_make=None, cls="van")
-            said, year = model["said"], u["year"]
+            year = u["year"]
         else:
             m, c, year = self.draw_car(job)
             ctx.update(car_make=c["make_said"] or None, cls=m["vehicle_class"], _model=(m["make"], m["model"]))
@@ -322,7 +343,7 @@ class Bank:
         ok = [t for t in said if all(hour <= h for k, h in limit.items() if k in t)]
         return self.rnd.choice(ok or [t for t in said if "час" in t or "закрыти" in t] or said)
 
-    def set_job(self, ctx, job, company=False, second=False):
+    def set_job(self, ctx, job, day, company=False, second=False):
         rnd, cat, style = self.rnd, job["catalogue"], ctx["_style"]
         cls = ctx["cls"] if ctx["cls"] in job["vehicle_classes"] else job["vehicle_classes"][0]
         p, alt, look = (self.price(cat.get(k), cls, company) for k in ("price", "price_alt", "inspection_price"))
@@ -339,8 +360,7 @@ class Bank:
         ctx["price_statement"] = self.pick(job["price_statement"], ctx)
         ctx["depends"] = self.pick(job["depends"], ctx)
         dear = lambda j: self.price(j["catalogue"]["price_alt"] or j["catalogue"]["price"], cls, company)  # noqa: E731
-        found = rnd.choice([j for j in self.jobs if j.get("found") and j["key"] != job["key"] and cls in j["vehicle_classes"] and dear(j) <= 15000
-                            and j["key"] not in ("clutch", "atf_service", "timing_belt")])
+        found = rnd.choice([j for j in self.jobs if j.get("found") and j["key"] != job["key"] and self.beside(j, ctx, day) and dear(j) <= 15000])
         k = rnd.randrange(len(found["job_said"]))
         ctx.update(found_job_said=found["job_said"][k], found_job_inf=found["job_inf"][k], found_reason=found["found"],
                    found_price=self.money(dear(found), style), bill_total=self.money(r10(p * 1.05), style),
@@ -566,8 +586,9 @@ class Talk:
         sk = rnd.choices(fits, weights=[s.get("weight", 1.0) for s in fits])[0]
         company = b.accounts[rnd.choice(accounts)] if sk.get("vehicle_class") == "van" else None
         pool = [j for j in b.jobs if (sk["job_filter"] is None or j["key"] in sk["job_filter"]) and (j["key"] != "fleet_pm" or company)
+                and (not company or b.units(company, j["key"]))
                 and (j["key"] != "seasonal_tyres" or (tyres and sk["job_filter"] is not None))]
-        job = rnd.choices(pool, weights=[j["lead_share"] * (4 if j["key"] == "fleet_pm" else 1) for j in pool])[0]
+        job = rnd.choices(pool, weights=[b.share(j, self.day) * (4 if j["key"] == "fleet_pm" else 1) for j in pool])[0]
         if unclear:
             ops = [u for u in b.unclear if "new_enquiry" in u["applies_to"] and (u["resolves_to"] == "need" or sk["job_filter"] is None
                                                                                or u["resolves_to"] in sk["job_filter"])]
@@ -584,10 +605,10 @@ class Talk:
             vk = rnd.choices(vf, weights=[weights.get(x, 10) for x in vf])[0]
         v = self.v = b.voices[vk]
         ctx = self.ctx = b.context(slot, site, self.day, self.hour, self.phone, job, v, company)
-        b.set_job(ctx, job, company=bool(company and company["id"] in ("A1", "A2")))
+        b.set_job(ctx, job, self.day, company=bool(company and company["id"] in ("A1", "A2")))
         if sk.get("second_job"):
-            b.set_job(ctx, rnd.choice([j for j in b.jobs if j["key"] not in (job["key"], "fleet_pm", "pre_purchase", "seasonal_tyres", "timing_belt",
-                                                                             "clutch", "atf_service") and ctx["cls"] in j["vehicle_classes"]]), second=True)
+            b.set_job(ctx, rnd.choice([j for j in b.jobs if j["key"] not in (job["key"], "fleet_pm", "pre_purchase", "seasonal_tyres")
+                                       and b.beside(j, ctx, self.day)]), self.day, second=True)
         for check, due in (("name_and_number", not st["known"]), ("price_with_next_step", st["price_asked"]), ("offered_time", not st["ot_na"]),
                            ("objection", st["doubt"])):
             if not due:
@@ -806,7 +827,9 @@ class Talk:
         jobs = [j for j in b.jobs if j["key"] not in ("fleet_pm", "pre_purchase", "seasonal_tyres")]
         if sk.get("kind") == "part_late" or sk["id"] in ("SU02", "SU05", "OB08", "OB09", "OT04"):
             jobs = [j for j in jobs if j.get("part")]
-        job = rnd.choices(jobs, weights=[j["lead_share"] for j in jobs])[0]
+        job = rnd.choices(jobs, weights=[b.share(j, self.day) for j in jobs])[0]
+        if same:
+            job = next(j for j in b.jobs if j["key"] == same["job"])
         party = sk.get("party", "customer")
         customer = party == "customer" or kind == "existing_job"
         cross = sk.get("kind") in ("complaint", "comeback", "bill") or "repeat_caller" in sk.get("tags", [])
@@ -817,7 +840,7 @@ class Talk:
             vk = same["voice"]
         v = self.v = b.voices[vk]
         ctx = self.ctx = b.context(slot, site, self.day, self.hour, self.phone, job, v)
-        b.set_job(ctx, job)
+        b.set_job(ctx, job, self.day)
         if same:  # the same caller, car and work as the call this one follows
             ctx.update({k: same["ctx"][k] for k in ("_c", "customer_first", "customer_last", "customer_title", "car_make", "car_model", "cls", "job_said",
                                                     "job_inf", "job_do", "bill_total", "car_year_short", "car_year_said")})
