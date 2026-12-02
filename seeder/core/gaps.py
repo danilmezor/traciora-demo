@@ -11,6 +11,8 @@ A question's history is append-only (`platform.knowledge_gap_event`), so no buil
 written: `clear` takes away only the lines that told people of it, and `write` leaves a question whose topic is there
 as it stands, writes those that are not, and gives the lines back. A configuration without the file has no questions."""
 import datetime as dt
+import os
+from urllib.parse import urlsplit
 
 from seeder import clock, inputs, manifest
 from seeder.core import workday
@@ -54,11 +56,17 @@ def found_rows(conn, cfg):
         "select id, topic_token from platform.knowledge_gap where topic_token = any(%s) order by created_at", (list(keys),)).fetchall()}
 
 
+def origin():
+    """Where a board task's link to its question starts: `PUBLIC_BASE_URL`'s scheme and host as the product's route reads
+    it, else nothing, and the link is the place's own path. Not the tenant's configured address, where a demo is not served."""
+    public = urlsplit((os.environ.get("PUBLIC_BASE_URL") or "").strip())
+    return f"{public.scheme}://{public.netloc}" if public.scheme in ("http", "https") and public.netloc else ""
+
+
 def act(st, e, gap, held):
     """One act of a person on the open question `gap`; `held` is every question's id by key. The product's refusal raises."""
     from traciora.core.commands import knowledge_gaps
     from traciora.core.queries.scope import Scope
-    from traciora.core.tools.workspace.board.question_task import _origin
 
     conn, me, person, at = st.conn, st.actor(e["by"]), st.person(e["by"]), e["at"]
     if e["do"] == "give":
@@ -66,7 +74,7 @@ def act(st, e, gap, held):
         scope = Scope(actor_id=me, purpose="display", actor_kind="person", login_id=login, date_to=at.date())
         done = knowledge_gaps.give_through_task(
             conn, scope, me, gap, person=person, to=st.person(e["to"]), expected=None, at=at,
-            due_local=dt.datetime.combine(e["due"], dt.time(23, 59)), due_tz=inputs.value("geo.home_zone", st.cfg), origin=_origin())
+            due_local=dt.datetime.combine(e["due"], dt.time(23, 59)), due_tz=inputs.value("geo.home_zone", st.cfg), origin=origin())
         refused = done if isinstance(done, str) else None
         if not refused:
             workday.backdate(conn, "work.work_item", done.task, at)
