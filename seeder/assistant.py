@@ -1,7 +1,7 @@
 """The step assistant: the managers' side of the assistant as the stories left it (v1/assistant/DESIGN.md, section 1 its
 spec), from `assistant/<cfg>/`. In the core database: the 62 personal notes and the 14 team notes (`platform.memory`)
-and the 19 proposals (`platform.proposal`). In auth.db: the 15 hand-written Ask threads and, for each note saved from a
-background thread (`auto`), the one exchange that saved it (`conversations`, each with its chat-memory file under
+and the 19 proposals (`platform.proposal`); the knowledge base's unanswered questions (`seeder/core/gaps.py`). In auth.db:
+the 15 hand-written Ask threads and, for each note saved from a background thread (`auto`), the one exchange that saved it (`conversations`, each with its chat-memory file under
 `<runtime>/chat_memory/`); the 7 scheduled tasks with the run of their last due time before T and the S10 runs the task
 file plants, the 15 briefs with the first brief of T's brief day for the four who read one (`cron_prompt_jobs`,
 `cron_runs`, `managers.brief_seen_at`).
@@ -39,6 +39,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from seeder import clock, ids, inputs, manifest, tenant
+from seeder.core import gaps
 
 UTC = dt.timezone.utc
 DOW = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -979,8 +980,9 @@ def step(cfg, client_id, replace):
             sealed = {f"{k}_enc": envelope.encrypt(row[k], PCOL[k]) for k in ("subject", "text", "why", "how_to_apply", "reason") if row[k] is not None}
             values = {k: row[k] for k in PROPOSAL} | sealed
             conn.execute(f"INSERT INTO platform.proposal ({', '.join(values)}) VALUES ({', '.join(['%s'] * len(values))})", list(values.values()))
+        questions = gaps.write(conn, cfg, c["a"])
         conn.commit()
-    memory, rows = FileBasedMemory(), len(built["notes"]) + len(built["proposals"])
+    memory, rows = FileBasedMemory(), len(built["notes"]) + len(built["proposals"]) + questions
     with contextlib.closing(sqlite3.connect(auth.db_path)) as db:
         for t in built["threads"]:
             db.execute("INSERT INTO conversations (id, manager_id, title, created_at, replied_at, read_at, title_set_by_person) VALUES (?, ?, ?, ?, ?, ?, 0)",
@@ -1035,7 +1037,8 @@ def own(cfg):
 
 def reset(cfg, client_id):
     """Both configurations' rows and files: the memory and proposal rows, the conversations with their chat files, the
-    jobs the step made with their runs, the runs it wrote, the readers' brief_seen_at. The night's actor stays."""
+    jobs the step made with their runs, the runs it wrote, the readers' brief_seen_at. The night's actor stays, and so
+    do the unanswered questions, whose history is append-only (seeder/core/gaps.py)."""
     from traciora.core.agents.agent_memory import FileBasedMemory
     from traciora.core.auth.manager import AuthManager
     from traciora.core.core_db.engine import connect, tenant_dsn
@@ -1045,6 +1048,8 @@ def reset(cfg, client_id):
     with connect(tenant_dsn(client_id)) as conn:
         conn.execute("DELETE FROM platform.proposal WHERE id = ANY(%s::uuid[])", (pick("proposals"),))
         conn.execute("DELETE FROM platform.memory WHERE id = ANY(%s::uuid[])", (pick("memory"),))
+        for c in ("en", "ru"):
+            gaps.clear(conn, c)
         conn.commit()
     auth, memory = AuthManager(), FileBasedMemory()
     usernames = {s["slot"]: s for s in inputs.load("tenant/ladder.json")["slots"]}
