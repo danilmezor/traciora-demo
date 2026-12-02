@@ -209,6 +209,9 @@ def read_log(conn, label, held, ends):
         if outcome is None or outcome.error:
             raise SystemExit(f"the call log read at {now:%Y-%m-%d %H:%M} failed: {outcome and outcome.error}")
         rows += 1 + outcome.legs + outcome.calls + outcome.missed
+    # The product stamps a read with the wall clock, which is after T on a build before opening: each read is dated when it read.
+    conn.execute("UPDATE interactions.recording_run SET started_at = (checkpoint->>'read_at')::timestamptz,"
+                 " finished_at = (checkpoint->>'read_at')::timestamptz WHERE provider = %s", (connection.provider,))
     return connection, rows
 
 
