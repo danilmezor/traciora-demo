@@ -3,8 +3,8 @@ spec), from `assistant/<cfg>/`. In the core database: the 62 personal notes and 
 and the 19 proposals (`platform.proposal`); the knowledge base's unanswered questions (`seeder/core/gaps.py`). In auth.db:
 the 15 hand-written Ask threads and, for each note saved from a background thread (`auto`), the one exchange that saved
 it (`conversations`, each with its chat-memory file under `<runtime>/chat_memory/`); the 7 scheduled tasks with the run
-of their last due time before T and the S10 runs the task file plants, the 15 briefs with the first brief of T's brief day for the four who read one (`cron_prompt_jobs`,
-`cron_runs`, `managers.brief_seen_at`).
+of their last due time before T and the S10 runs the task file plants, the 15 briefs with the first brief of T's brief
+day for the four who read one (`cron_prompt_jobs`, `cron_runs`, `managers.brief_seen_at`).
 
 Written through the product where it has a writer that takes the seed's values: a task job through
 `CronStore.create_prompt_job`, a brief job through `tasks.ensure_brief`, every run through `CronStore.add_run`, the
