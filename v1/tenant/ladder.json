@@ -163,6 +163,7 @@
      "get_ai_usage_overview",
      "web_browse",
      "web_fetch",
+     "web_research",
      "web_search"
     ],
     "knowledge": [
@@ -180,8 +181,6 @@
   "junior": {
    "tools": {
     "roster": [
-     "add_shift",
-     "cancel_shift",
      "my_schedule",
      "request_shift_change",
      "show_requests",
@@ -223,6 +222,7 @@
      "send_feedback",
      "web_browse",
      "web_fetch",
+     "web_research",
      "web_search"
     ],
     "scheduled_tasks": [
@@ -261,6 +261,8 @@
    },
    "lacks": {
     "roster": [
+     "add_shift",
+     "cancel_shift",
      "copy_week",
      "move_shift",
      "open_publish",
@@ -295,8 +297,6 @@
   "middle": {
    "tools": {
     "roster": [
-     "add_shift",
-     "cancel_shift",
      "my_schedule",
      "request_shift_change",
      "show_requests",
@@ -338,6 +338,7 @@
      "send_feedback",
      "web_browse",
      "web_fetch",
+     "web_research",
      "web_search"
     ],
     "scheduled_tasks": [
@@ -376,6 +377,8 @@
    },
    "lacks": {
     "roster": [
+     "add_shift",
+     "cancel_shift",
      "copy_week",
      "move_shift",
      "open_publish",
@@ -462,6 +465,7 @@
      "send_feedback",
      "web_browse",
      "web_fetch",
+     "web_research",
      "web_search"
     ],
     "memory": [
@@ -570,6 +574,7 @@
      "send_feedback",
      "web_browse",
      "web_fetch",
+     "web_research",
      "web_search"
     ],
     "memory": [

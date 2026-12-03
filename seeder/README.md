@@ -85,6 +85,21 @@ step is absent) and writes the manifest's build keys and each step's rows to `<r
 | `people`, `shops` | cast slot to `employee_id` (`F4`: one per season, oldest first); `main`, `east`, `west` to `location_id` |
 | `bands` | the band statements of `v1/erp/checks.sql` on this build, as `v1/manifest.<cfg>.json` |
 
+## Keeping attendance live
+
+The build clocks in whoever is on shift at T. `python -m seeder clockins [--cfg en|ru] [--client-id demo]` brings the
+clock-ins and clock-outs up to now (`seeder/core/clockins.py` says by which rules); a demo that is used for days runs it
+every 5 minutes, or the product counts everybody on shift late. On a release install a host timer runs
+
+```sh
+seeder/clockins.sh <install root>
+```
+
+as a user who may use Docker, with `PATH` the only variable it needs. It runs the command inside the install's API
+container, from this checkout. Use `OnCalendar=*:3/5` and `AccuracySec=1s`: shifts start on the quarter-hour, and a run
+three minutes after one lets the week's late arrivals (2 or 3 minutes) keep their time and still beats the grace (5).
+Only published shifts are clocked: once the last published week is over, a planner publishes the next one in the app.
+
 ## Checks
 
 ```sh

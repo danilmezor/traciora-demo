@@ -20,9 +20,9 @@ Go-live is T-175 days (ledger `time.go_live_days`), inside the junior's 180 (SET
 |---|---|---|---|
 | calendar | `my_day`, `show_calendar`, `show_meeting`, `schedule_meeting`, `edit_meeting`, `cancel_meeting`, `respond_meeting`, `block_time`, `check_availability`, `find_free_slot`, `invitable` | | |
 | inbox | `my_inbox`, `open_line` | | |
-| roster | `my_schedule`, `request_shift_change`, `withdraw_request`, `show_requests`, `who_is_working` | `add_shift`, `cancel_shift` (registered from junior, refused per call below senior: planning is senior work) | `plan_shifts`, `show_week`, `show_site_setup`, `show_publishes`, `open_publish`, `copy_week`, `move_shift`, `set_rotation` |
+| roster | `my_schedule`, `request_shift_change`, `withdraw_request`, `show_requests`, `who_is_working` | | `add_shift`, `cancel_shift`, `plan_shifts`, `show_week`, `show_site_setup`, `show_publishes`, `open_publish`, `copy_week`, `move_shift`, `set_rotation` |
 | knowledge | `kb_search`, `kb_read`, `kb_overview`, `kb_links`, `kb_history` | `kb_suggest` (registered from junior; the knowledge base's own rungs, propose from middle and publish from senior, decide what a suggestion may do) | |
-| utilities | `calculator`, `get_current_time`, `get_todays_date`, `get_current_weather`, `product_help`, `send_feedback` | `web_search`, `web_fetch`, `web_browse`, `export_analysis_artifact` | `get_ai_usage_overview` |
+| utilities | `calculator`, `get_current_time`, `get_todays_date`, `get_current_weather`, `product_help`, `send_feedback` | `web_search`, `web_fetch`, `web_browse`, `web_research`, `export_analysis_artifact` | `get_ai_usage_overview` |
 | board | none | `show_board`, `show_task`, `create_task`, `edit_task`, `move_task`, `comment_task`, `assign_batch`, `plan_work`, `my_team`, `archive` | |
 | memory | none | `recall_memory`, `remember_note`, `propose_team_note` | `decide_team_note`, `review_team_note` |
 | scheduled tasks | none | `list_scheduled_tasks`, `read_scheduled_task_runs`, `schedule_task`, `update_scheduled_task`, `delete_scheduled_task` (each reads only the caller's own) | |
