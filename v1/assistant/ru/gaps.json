@@ -1,0 +1,121 @@
+{
+ "_what": "the questions no page of the knowledge base answered (platform.knowledge_gap), as the product's assistants would have noted them before T; seeder/core/gaps.py writes them through the product's commands",
+ "_asks": "one entry an ask, oldest first: the anchor of seeder/core/workday.py Clock (T>-26d@19:42 is 26 days before T's date at 19:42), by 'customer' (the clock of the home zone) or by the cast slot of the member of staff (the clock of the slot's shop). The row stores the side only, never who asked",
+ "_then": "what a person did with it after the asks before it, in order: give (to, due: the task's day), found (path: the page's path under kb/ru), dismiss, join (into: the question's key). give to oneself is taking it. Every one is written by the named slot",
+ "_why_open": "why no page of kb/ru answers it, and where the seed already holds the question",
+ "live_demo": "children-corner",
+ "gaps": [
+  {
+   "key": "loan-car",
+   "topic": "Подменный автомобиль на время ремонта",
+   "question": "Даёте ли вы подменный автомобиль на время ремонта?",
+   "asks": [["T>-26d@19:42", "customer"], ["T>-23d@21:10", "customer"], ["T>-19d@12:25", "customer"], ["T>-15d@20:05", "customer"], ["p6-5@11:20", "6"], ["T>-8d@22:14", "customer"], ["T>-4d@13:37", "customer"], ["T>-1d@20:48", "customer"]],
+   "then": [],
+   "why_open": "evals KB.P8.4 (cannot tell) and the website bank's question; customers/dropping-off-and-picking-up.md names only a taxi the customer pays for and says nothing of a car to borrow"
+  },
+  {
+   "key": "roadworthiness-test",
+   "topic": "Техосмотр и диагностическая карта",
+   "question": "Можно ли у вас пройти техосмотр и получить диагностическую карту?",
+   "asks": [["T>-24d@14:05", "customer"], ["T>-20d@17:33", "customer"], ["T>-17d@10:50", "customer"], ["T>-12d@20:31", "customer"], ["T>-7d@11:18", "customer"], ["T>-2d@19:26", "customer"]],
+   "then": [],
+   "why_open": "evals KB.C8.4 (cannot tell) and the website bank's question; the word is on no page"
+  },
+  {
+   "key": "instalments",
+   "topic": "Ремонт в кредит или рассрочку",
+   "question": "Можно ли оплатить ремонт в кредит или в рассрочку?",
+   "asks": [["T>-21d@18:12", "customer"], ["T>-14d@13:44", "customer"], ["T>-9d@21:02", "customer"], ["p17-3@15:20", "17"], ["T>-3d@12:09", "customer"]],
+   "then": [],
+   "why_open": "the website bank's question the pages do not answer; customers/payment.md says when and how a repair is paid and nothing of credit for a private customer (deferred payment is for companies under contract)"
+  },
+  {
+   "key": "children-corner",
+   "topic": "Детская комната в сервисе",
+   "question": "Есть ли у вас детская комната или уголок для детей?",
+   "asks": [["T>-16d@17:20", "customer"], ["T>-6d@10:35", "customer"], ["T>-2d@12:50", "customer"]],
+   "then": [],
+   "why_open": "the website bank's question the pages do not answer; customers/dropping-off-and-picking-up.md says a customer can wait with coffee and Wi-Fi, nothing of children"
+  },
+  {
+   "key": "gift-certificate",
+   "topic": "Подарочный сертификат",
+   "question": "Можно ли у вас купить подарочный сертификат?",
+   "asks": [["T>-5d@21:15", "customer"], ["T>-1d@14:22", "customer"]],
+   "then": [],
+   "why_open": "the website bank's question the pages do not answer; the word is on no page"
+  },
+  {
+   "key": "callout-mechanic",
+   "topic": "Выезд мастера к автомобилю",
+   "question": "Выезжает ли мастер к клиенту, если машина не заводится?",
+   "asks": [["T>-18d@07:48", "customer"], ["T>-10d@08:12", "customer"], ["T>-3d@07:55", "customer"], ["T>-1d@08:05", "customer"]],
+   "then": [],
+   "why_open": "the website bank's question the pages do not answer; customers/towing.md offers a tow truck, customers/battery.md a check at the shop, no page says whether a mechanic comes out"
+  },
+  {
+   "key": "remote-start",
+   "topic": "Установка автозапуска и предпускового подогревателя",
+   "question": "Устанавливаете ли вы сигнализацию с автозапуском и предпусковой подогреватель?",
+   "asks": [["T>-13d@16:40", "customer"], ["T>-4d@18:55", "customer"]],
+   "then": [],
+   "why_open": "customers/what-we-do.md names it neither under what we do nor under what we do not; services/diagnostics/electrical-diagnosis.md only asks whether the car has one"
+  },
+  {
+   "key": "key-programming",
+   "topic": "Цена привязки ключа",
+   "question": "Сколько стоит привязать новый ключ к автомобилю?",
+   "asks": [["p7-7@12:15", "7"], ["p23-4@16:10", "23"], ["p29-1@10:45", "29"]],
+   "then": [],
+   "why_open": "evals KB.C8.3 (cannot tell); prices/price-list.md lists it among the jobs not priced yet"
+  },
+  {
+   "key": "ac-station-east",
+   "topic": "Работа со станцией для кондиционеров на Инженерном",
+   "question": "Кто на Инженерном обучен работать со станцией для кондиционеров?",
+   "asks": [["p17-8@11:05", "17"], ["p17-2@14:30", "17"]],
+   "then": [],
+   "why_open": "evals KB.C8.6 (cannot tell); shop-floor/safety.md and services/ac/ac-check-and-recharge.md ask for a trained person and name nobody"
+  },
+  {
+   "key": "low-profile-tyres",
+   "topic": "Наценка за шиномонтаж низкопрофильных шин",
+   "question": "Есть ли наценка за шиномонтаж низкопрофильных шин R19?",
+   "asks": [["p29-12@09:40", "29"], ["p6-9@17:25", "6"], ["p17-6@12:50", "17"], ["p29-5@15:05", "29"]],
+   "then": [{"do": "give", "by": "4", "at": "p4-1@11:30", "to": "5", "due": "p5+2"}],
+   "why_open": "evals KB.C8.8 (cannot tell); services/tires/seasonal-changeover-and-storage.md says there is no price and to ask the lead advisor, who is given it here"
+  },
+  {
+   "key": "kazan-tow-truck",
+   "topic": "Эвакуатор для клиентов в Казани",
+   "question": "С каким эвакуатором мы работаем в Казани?",
+   "asks": [["p24-8@13:10", "24"], ["p23-5@11:45", "23"], ["p24-2@17:20", "24"]],
+   "then": [{"do": "give", "by": "22", "at": "p22-1@10:15", "to": "22", "due": "p22+2"}],
+   "why_open": "evals KB.C8.2 (cannot tell); shops/west/README.md links a page that does not exist (shops/west/tow-trucks.md); customers/towing.md says to call the shop"
+  },
+  {
+   "key": "old-parts",
+   "topic": "Старые детали после ремонта",
+   "question": "Можно ли забрать старые детали после ремонта?",
+   "asks": [["T>-22d@15:12", "customer"], ["T>-20d@11:30", "customer"]],
+   "then": [{"do": "found", "by": "4", "at": "p4-12@10:25", "path": "customers/dropping-off-and-picking-up.md"}],
+   "why_open": "closed: customers/dropping-off-and-picking-up.md answers it under «Выдача» (the old parts are given back when the customer asked to keep them)"
+  },
+  {
+   "key": "motor-insurance",
+   "topic": "Оформление полиса ОСАГО",
+   "question": "Оформляете ли вы полис ОСАГО?",
+   "asks": [["T>-19d@10:02", "customer"], ["T>-5d@13:28", "customer"]],
+   "then": [{"do": "dismiss", "by": "4", "at": "p4-9@09:50"}],
+   "why_open": "closed as not needed: the website bank's stray question, not this business's work; its later ask counts on the closed question"
+  },
+  {
+   "key": "other-car",
+   "topic": "Машина на время ремонта",
+   "question": "Можно ли взять у вас другую машину, пока своя в ремонте?",
+   "asks": [["T>-13d@09:15", "customer"], ["T>-11d@18:30", "customer"]],
+   "then": [{"do": "join", "by": "4", "at": "p4-4@10:40", "into": "loan-car"}],
+   "why_open": "closed by joining: the same question as loan-car in other words"
+  }
+ ]
+}
