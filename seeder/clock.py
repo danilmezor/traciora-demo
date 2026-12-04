@@ -2,6 +2,7 @@
 rule A of `erp/generator-spec.md` section 1, and the day of every call and conversation story file."""
 import datetime as dt
 import re
+from zoneinfo import ZoneInfo
 
 from seeder import inputs
 
@@ -68,22 +69,57 @@ def ordinal(word):  # "last" is the 1st; "14th" the 14th
     return 1 if word == "last" else int(re.match(r"\d+", word).group())
 
 
+def conversation_zones(cfg):
+    return {p["key"]: ZoneInfo(p["tz"]) for p in inputs.load(f"tenant/roles-and-places.{cfg}.json")["places"]}
+
+
+def conversation_time(entry, days, zone):
+    """The UTC timestamp Chatwoot stores for a story line on its shop clock."""
+    local = dt.datetime.combine(days[entry["day"]], dt.time.fromisoformat(entry["at"]), zone)
+    return local.astimezone(dt.timezone.utc).replace(tzinfo=None)
+
+
+def _late_conversation(cfg, placed, home, zones):
+    """The first conversation with a line or draft decision after the proposed T, if any."""
+    end = placed["T"].replace(tzinfo=home).astimezone(dt.timezone.utc).replace(tzinfo=None)
+    for n, f in inputs.STORY_FILES["conversations", cfg].items():
+        (chat,) = f["conversations"]
+        days = placed["conversations"][n]["days"]
+        zone = zones[chat["clock"].split()[0]]
+        for line in (chat["opened"], *chat["timeline"]):
+            if line.get("kind") == "outside":
+                continue
+            if any(conversation_time(entry, days, zone) > end for entry in (line, line.get("outcome")) if entry):
+                return n
+    return None
+
+
 def anchors(cfg, when):
-    """Place stories at the requested hour on the latest suitable day. The English story can
+    """Place the whole seed on the latest suitable day. If a chat would run past T, try earlier
+    closing times so every store keeps the same story dates. The English story can
     require looking back a month when holidays cross its calendar-day and open-day anchors.
     `at` is the instant placed, `asked` the one asked."""
+    home = ZoneInfo(inputs.value("geo.home_zone", cfg))
+    zones = conversation_zones(cfg)
+    candidate = when
     for back in range(32 if cfg == "en" else 15):
         try:
-            placed = place(cfg, when - back * DAY)
+            placed = place(cfg, candidate)
             if cfg == "en":
                 # The second and third messages count calendar days. The call and the reply
                 # between them count open days. A weekend or holiday can put them out of order.
                 days = placed["conversations"][6]["days"]
                 if not days["T-5d"] < days["T-4d"] < days["T-3d"]:
                     raise ValueError("conversation 6: call 15 must fall between messages 2 and 3")
-            return placed | {"asked": when}
         except ValueError as e:
             first = first if back else e
+            candidate -= DAY
+            continue
+        late = _late_conversation(cfg, placed, home, zones)
+        if late is None:
+            return placed | {"asked": when}
+        first = first if back else ValueError(f"conversation {late} ({cfg}): a story line is after T")
+        candidate = dt.datetime.combine(placed["T"].date() - DAY, dt.time.max)
     raise first
 
 
