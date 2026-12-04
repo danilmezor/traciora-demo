@@ -79,7 +79,7 @@ def build(cfg, at, who):
     """The rows of every story chat of `cfg` at the build instant `at`. `who`: `account`, `inboxes` (name: id), `bot`,
     `users` (slot: (Chatwoot user id, name)), `service` (the service administrator's name), `resolve_days`."""
     a = clock.anchors(cfg, at)
-    zones = {p["key"]: ZoneInfo(p["tz"]) for p in inputs.load(f"tenant/roles-and-places.{cfg}.json")["places"]}
+    zones = clock.conversation_zones(cfg)
     home = ZoneInfo(inputs.value("geo.home_zone", cfg))
     t_end = a["T"].replace(tzinfo=home).astimezone(UTC).replace(tzinfo=None)
     chats = [read(n, f, cfg, a["conversations"][n]["days"], zones, who) for n, f in inputs.STORY_FILES["conversations", cfg].items()]
@@ -117,8 +117,7 @@ def read(n, f, cfg, days, zones, who):
     service = who["service"]
 
     def when(e):
-        local = dt.datetime.combine(days[e["day"]], dt.time.fromisoformat(e["at"]), zone)
-        return local.astimezone(UTC).replace(tzinfo=None)
+        return clock.conversation_time(e, days, zone)
 
     def user(slot):
         return who["users"][str(slot)]

@@ -23,6 +23,8 @@ No date in the seed is "T minus n days, snapped". Every event is placed by one o
 
 When T is a Saturday in the English configuration, slot 6 has the Saturday turn at the flagship; `east` and `west` have no shifts, calls or briefs that day.
 
+If a story chat has a line or draft decision after T, try the preceding day's close and keep looking back until the story dates fit. Compare the chat's shop clock to T in UTC. All stores use the same resulting T so a conversation and the calls and visits it refers to keep their order.
+
 ## The timeline
 
 | Anchor | What | Story |
