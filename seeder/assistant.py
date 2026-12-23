@@ -1234,7 +1234,8 @@ def step(cfg, client_id, replace):
                                  granted_by=founder.person_id, members_to_add=members,
                                  rank_of=rank_by_person.get, sites_of=lambda pid: sites_by_person.get(pid, ()))
             for post in g["posts"]:
-                thread_posts.write_post(cur, sid, owner_of(post["slot"]), post["text"])
+                thread_posts.write_post(cur, sid, owner_of(post["slot"]), post["text"],
+                                        additional_kwargs={"timestamp": post["at"].isoformat()})
         if g.get("task"):
             done = group_rules.create(book, founder, sid, g["task"], rank_of=rank_by_manager.get, commit=True)
             with transaction(thread_db.connection) as cur:
@@ -1251,7 +1252,8 @@ def step(cfg, client_id, replace):
         with transaction(thread_db.connection) as cur:
             book.create_direct_locked(cur, sid, owner, peer)
             for post in d["posts"]:
-                thread_posts.write_post(cur, sid, owner_of(post["slot"]), post["text"])
+                thread_posts.write_post(cur, sid, owner_of(post["slot"]), post["text"],
+                                        additional_kwargs={"timestamp": post["at"].isoformat()})
         for member in (owner, peer):
             handle = _Transcript(thread_db.connection, sid, member)
             handle.mark_read(sid, handle.snapshot(sid).reply_revision, through=len(d["posts"]))
