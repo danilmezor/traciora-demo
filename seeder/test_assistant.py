@@ -66,6 +66,12 @@ def test_every_file_maps_to_the_counts_of_the_design(cfg):
     whole = [h for h in held.values() if h["item"].startswith("thread ") and h["loaded"] == "nothing"]
     assert len(built["threads"]) + len(whole) == want["ask.handwritten"] + auto
     assert all(t["payload"]["messages"][-1]["type"] == "AIMessage" for t in built["threads"])
+    from traciora.core.system_ids import THREAD_ID_RE, thread_uuid
+
+    assert all(THREAD_ID_RE.fullmatch(t["thread_id"]) and str(thread_uuid(t["thread_id"])) == t["id"] for t in built["threads"])
+    assert len(built["group_chats"]) == 1 and len(built["direct_chats"]) == 1
+    assert all(THREAD_ID_RE.fullmatch(x["thread_id"]) for x in built["group_chats"] + built["direct_chats"])
+    assert all(THREAD_ID_RE.fullmatch(j["thread_id"]) for j in tasks)
     assert (personal["active"], personal["dormant"], personal["archived"]) == (
         want["mem.personal_live"]["active"], want["mem.personal_live"]["dormant"], want["mem.personal_ended"]["all"])
     assert (len(business), Counter(r["state"] for r in business), Counter(level[r["min_rank"]] for r in business)) == (
@@ -79,7 +85,8 @@ def test_every_file_maps_to_the_counts_of_the_design(cfg):
     assert len(briefs) + sum(1 for h in not_made if h.startswith("job brief-")) == want["sched.brief_jobs"]
     assert all(dt.datetime.fromisoformat((j["runs"] or j.get("held"))[-1]["due_at"]) <= c["T"] for j in tasks)
     written = [built["threads"], [{k: r[k] for k in ("subject", "text", "why", "how_to_apply") if r.get(k)} for r in built["notes"] + built["proposals"]],
-               [{k: j[k] for k in ("name", "prompt")} for j in built["jobs"]], [j["runs"] for j in built["jobs"]]]
+               [{k: j[k] for k in ("name", "prompt")} for j in built["jobs"]], [j["runs"] for j in built["jobs"]],
+               built["group_chats"], built["direct_chats"]]
     assert "{{" not in json.dumps(written, ensure_ascii=False, default=str)
     print(f"\nASSISTANT MAPPING {cfg} threads={len(built['threads'])} notes={sum(personal.values())} team={len(business)} "
           f"proposals={len(built['proposals'])} tasks={len(tasks)} briefs={len(briefs)} runs={sum(len(j['runs']) for j in built['jobs'])} "
