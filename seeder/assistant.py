@@ -965,7 +965,10 @@ def shared_chats(c):
     g_prev = c["a"]["T"].date() - dt.timedelta(1)
     while not all(c["a"]["works"](s, g_prev) for s in g_people):
         g_prev -= dt.timedelta(1)
-    g_at = hour(c, f"group:{g['key']}", c["home"], g_prev)
+    places = inputs.load(f"tenant/roles-and-places.{cfg}.json")["places"]
+    main_hours = next(p["business_hours"] for p in places if p["key"] == "main")
+    opens_hm = main_hours[DOW[g_prev.weekday()]][0][0]
+    g_at = at(g_prev, opens_hm, c["home"]) + dt.timedelta(minutes=5 + ids.number("group-minute", g["key"], cfg) % 30)
     group = {
         "key": g["key"],
         "thread_id": digit_free_id("thr", raw=ids.uuid("group", g["key"], cfg).bytes),

@@ -174,16 +174,24 @@ def test_shared_chats_match_roster_hours_and_story(cfg):
     off = [s for s in (g["founder"], *g["members"]) if not c["a"]["works"](int(s), g_day)]
     assert not off, f"{cfg} group chat on {g_day} includes off-shift slots {off}"
 
-    # 2. Opening time matches main shop hours; post deadlines fall after opening and shift start; task runs before opening.
+    # 2. Opening time matches main shop hours; post deadlines fall after opening and shift start;
+    #    group chat starts in the morning between opening and the earliest stated deadline; task runs before opening.
     times_in = lambda s: [dt.time(int(h), int(m)) for h, m in re.findall(r"\b(\d{1,2}):(\d{2})\b", s)]  # noqa: E731
     open_times = times_in(g["posts"][0]["text"])
     assert open_times == [weekday_open], f"{cfg} posts[0] states {open_times}, expected main weekday opening [{weekday_open}]"
     earliest_allowed = max(weekday_open, shift_start)
+    deadlines = []
     for post in g["posts"][1:]:
         for stated in times_in(post["text"]):
+            deadlines.append(stated)
             assert stated > earliest_allowed, (
                 f"{cfg} post by slot {post['slot']} sets time {stated}, not after opening/shift start {earliest_allowed}"
             )
+    g_local = g["at"].astimezone(c["home"]).time()
+    g_last = g["posts"][-1]["at"].astimezone(c["home"]).time()
+    assert earliest_allowed <= g_local <= g_last < min(deadlines), (
+        f"{cfg} group chat window {g_local}..{g_last} is not between {earliest_allowed} and {min(deadlines)}"
+    )
 
     # 3. Scheduled task runs on the exact days main is open, and strictly before opening on each of those days.
     assert g["task"]["days"] == open_days, f"{cfg} task days {g['task']['days']} != main open days {open_days}"
