@@ -6,6 +6,7 @@ query of metrics.sql is read by one of them. Each slot stands in
 with ids of its own and no shifts. Needs the product on the path (run it in the install's Python)."""
 import datetime as dt
 import json
+import re
 from collections import Counter
 from decimal import Decimal
 from functools import cache
@@ -66,6 +67,12 @@ def test_every_file_maps_to_the_counts_of_the_design(cfg):
     whole = [h for h in held.values() if h["item"].startswith("thread ") and h["loaded"] == "nothing"]
     assert len(built["threads"]) + len(whole) == want["ask.handwritten"] + auto
     assert all(t["payload"]["messages"][-1]["type"] == "AIMessage" for t in built["threads"])
+    from traciora.core.system_ids import THREAD_ID_RE, thread_uuid
+
+    assert all(THREAD_ID_RE.fullmatch(t["thread_id"]) and str(thread_uuid(t["thread_id"])) == t["id"] for t in built["threads"])
+    assert len(built["group_chats"]) == 1 and len(built["direct_chats"]) == 1
+    assert all(THREAD_ID_RE.fullmatch(x["thread_id"]) for x in built["group_chats"] + built["direct_chats"])
+    assert all(THREAD_ID_RE.fullmatch(j["thread_id"]) for j in tasks)
     assert (personal["active"], personal["dormant"], personal["archived"]) == (
         want["mem.personal_live"]["active"], want["mem.personal_live"]["dormant"], want["mem.personal_ended"]["all"])
     assert (len(business), Counter(r["state"] for r in business), Counter(level[r["min_rank"]] for r in business)) == (
@@ -79,7 +86,8 @@ def test_every_file_maps_to_the_counts_of_the_design(cfg):
     assert len(briefs) + sum(1 for h in not_made if h.startswith("job brief-")) == want["sched.brief_jobs"]
     assert all(dt.datetime.fromisoformat((j["runs"] or j.get("held"))[-1]["due_at"]) <= c["T"] for j in tasks)
     written = [built["threads"], [{k: r[k] for k in ("subject", "text", "why", "how_to_apply") if r.get(k)} for r in built["notes"] + built["proposals"]],
-               [{k: j[k] for k in ("name", "prompt")} for j in built["jobs"]], [j["runs"] for j in built["jobs"]]]
+               [{k: j[k] for k in ("name", "prompt")} for j in built["jobs"]], [j["runs"] for j in built["jobs"]],
+               built["group_chats"], built["direct_chats"]]
     assert "{{" not in json.dumps(written, ensure_ascii=False, default=str)
     print(f"\nASSISTANT MAPPING {cfg} threads={len(built['threads'])} notes={sum(personal.values())} team={len(business)} "
           f"proposals={len(built['proposals'])} tasks={len(tasks)} briefs={len(briefs)} runs={sum(len(j['runs']) for j in built['jobs'])} "
@@ -130,3 +138,77 @@ def test_formats():
         "$11,400", "$688.00", "22 %", "1 car", "3 cars", "3.3", "Wednesday at 8:40 a.m.", "—"]
     assert [assistant.value_text("ru", v, f, ZoneInfo("Europe/Ulyanovsk")) for v, f in ru] == [
         "321 360 ₽", "15 552,00 ₽", "21 день", "22 дня", "11 дней", "в среду, 4 марта, в 17:40", "со среды, с 17:40"]
+
+
+@pytest.mark.parametrize("cfg", ("en", "ru"))
+def test_shared_chats_match_roster_hours_and_story(cfg):
+    """The seeded group chat, its scheduled task and the direct chat agree with the roster, main shop opening hours,
+    shift starts and card S06-supplier in both languages."""
+    c, built, _ = build(cfg)
+    (g,), (d,) = built["group_chats"], built["direct_chats"]
+    roster = inputs.load("workday/roster.json")
+    places = inputs.load(f"tenant/roles-and-places.{cfg}.json")["places"]
+    main = next(p for p in places if p["key"] == "main")
+    open_days = [day for day, spans in main["business_hours"].items() if spans]
+    weekday_open = dt.time.fromisoformat(main["business_hours"]["mon"][0][0])
+
+    # 1. All members work the same shift in this configuration's roster, and everyone in the chat works on g["at"].
+    members = set(g["members"])
+    if cfg == "en":
+        shifts = roster["patterns"]["en"]["desk_shift_since_fix"]["main"]
+        matched = [name for name, slots in shifts.items() if members <= set(slots)]
+        assert matched, f"en group members {sorted(members)} do not share a main desk shift in {shifts}"
+        tpl_name = f"Desk {matched[0]}"
+    else:
+        text = roster["patterns"]["ru"]["advisors"]
+        phase_b = set(re.findall(r"\d+", re.search(r"phase B \(([^)]+)\)", text)[1]))
+        phase_a = set(re.findall(r"\d+", re.search(r"phase A \(([^)]+)\)", text)[1]))
+        assert members <= phase_a or members <= phase_b, (
+            f"ru group members {sorted(members)} are split across advisor phases A={sorted(phase_a)} B={sorted(phase_b)}"
+        )
+        tpl_name = "Приёмка"
+    shift_start = dt.time.fromisoformat(next(
+        t["start"] for t in roster["templates"][cfg] if t["site"] == "main" and t["name"] == tpl_name and "active_until" not in t
+    ))
+    g_day = g["at"].astimezone(c["home"]).date()
+    off = [s for s in (g["founder"], *g["members"]) if not c["a"]["works"](int(s), g_day)]
+    assert not off, f"{cfg} group chat on {g_day} includes off-shift slots {off}"
+
+    # 2. Opening time matches main shop hours; post deadlines fall after opening and shift start;
+    #    group chat starts in the morning between opening and the earliest stated deadline; task runs before opening.
+    times_in = lambda s: [dt.time(int(h), int(m)) for h, m in re.findall(r"\b(\d{1,2}):(\d{2})\b", s)]  # noqa: E731
+    open_times = times_in(g["posts"][0]["text"])
+    assert open_times == [weekday_open], f"{cfg} posts[0] states {open_times}, expected main weekday opening [{weekday_open}]"
+    earliest_allowed = max(weekday_open, shift_start)
+    deadlines = []
+    for post in g["posts"][1:]:
+        for stated in times_in(post["text"]):
+            deadlines.append(stated)
+            assert stated > earliest_allowed, (
+                f"{cfg} post by slot {post['slot']} sets time {stated}, not after opening/shift start {earliest_allowed}"
+            )
+    g_local = g["at"].astimezone(c["home"]).time()
+    g_last = g["posts"][-1]["at"].astimezone(c["home"]).time()
+    assert earliest_allowed <= g_local <= g_last < min(deadlines), (
+        f"{cfg} group chat window {g_local}..{g_last} is not between {earliest_allowed} and {min(deadlines)}"
+    )
+
+    # 3. Scheduled task runs on the exact days main is open, and strictly before opening on each of those days.
+    assert g["task"]["days"] == open_days, f"{cfg} task days {g['task']['days']} != main open days {open_days}"
+    earliest_open = min(dt.time.fromisoformat(main["business_hours"][day][0][0]) for day in g["task"]["days"])
+    for hm in g["task"]["times"]:
+        assert dt.time.fromisoformat(hm) < earliest_open, f"{cfg} task time {hm} is not before opening {earliest_open}"
+    if cfg == "en":
+        assert "weekday" not in g["task"]["prompt"].lower()
+    else:
+        assert "будн" not in g["task"]["prompt"].lower()
+
+    # 4. Direct chat about the supplier switch is between card S06-supplier's author and owner.
+    s06 = next(card for card in inputs.load(f"workday/{cfg}/cards.json")["cards"] if card["id"] == "S06-supplier")
+    assert (int(d["owner"]), int(d["peer"])) == (s06["created"]["by"], s06["owner"]), (
+        f"{cfg} direct chat is {d['owner']}->{d['peer']}, S06-supplier is {s06['created']['by']}->{s06['owner']}"
+    )
+
+    # 5. Banned Russian noun «перезвон» never appears.
+    all_texts = [g["title"], g["task"]["name"], g["task"]["prompt"], *(p["text"] for p in g["posts"] + d["posts"])]
+    assert not any(re.search(r"(?i)\bперезвон(?:а|у|ом|е|ы|ов|ам|ами|ах)?\b", t) for t in all_texts)

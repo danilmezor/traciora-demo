@@ -1,18 +1,25 @@
 """The step assistant: the managers' side of the assistant as the stories left it (v1/assistant/DESIGN.md, section 1 its
 spec), from `assistant/<cfg>/`. In the core database: the 62 personal notes and the 14 team notes (`platform.memory`)
-and the 19 proposals (`platform.proposal`); the knowledge base's unanswered questions (`seeder/core/gaps.py`). In auth.db:
-the 15 hand-written Ask threads and, for each note saved from a background thread (`auto`), the one exchange that saved
-it (`conversations`, each with its chat-memory file under `<runtime>/chat_memory/`); the 7 scheduled tasks with the run
-of their last due time before T and the S10 runs the task file plants, the 15 briefs with the first brief of T's brief
-day for the four who read one (`cron_prompt_jobs`, `cron_runs`, `managers.brief_seen_at`).
+and the 19 proposals (`platform.proposal`); the knowledge base's unanswered questions (`seeder/core/gaps.py`). In the
+private threads database: the 15 hand-written Ask threads and, for each note saved from a background thread (`auto`),
+the one exchange that saved it (`chat.address`, `chat.thread`, `chat.thread_member`, `chat.entry`, `chat.message`,
+`chat.thread_state`); the 7 scheduled tasks (`chat.repeating_task`) with the run of their last due time before T and
+the S10 runs the task file plants (`chat.job_slot` plus their messages in the task's chat); one group chat with its
+assistant, three messages and one group scheduled task, and one direct chat between two people. In auth.db: the 15
+briefs with the first brief of T's brief day for the four who read one (`cron_prompt_jobs`, `cron_runs`,
+`managers.brief_seen_at`).
 
-Written through the product where it has a writer that takes the seed's values: a task job through
-`CronStore.create_prompt_job`, a brief job through `tasks.ensure_brief`, every run through `CronStore.add_run`, the
-brief's last reading through `AuthManager.mark_brief_seen`, a chat file through `FileBasedMemory._write_payload`. Direct
-writes, each because no product writer takes a past time or a chosen id: the memory and proposal rows (the commands stamp
-`now()` and draw `gen_random_uuid()`; sealed with `envelope.encrypt`, keyed by `store.subject_token` and `slug_for`, as
-the commands do), the `conversations` rows, and the id and times of a job the step made. Decision cards are the
-product's own (`DecisionSpec.request`, `validate_answer`), tool labels its catalogue's in the configuration's locale.
+Written through the product where it has a writer that takes the seed's values: a personal or task thread through
+`AddressBook.create`, `_Transcript`, and `thread_seed.seed_history`, a repeating task through `repeating.change` and
+`occurrences.due`, a group chat through `thread_grant.convert`, `thread_posts.write_post` and `group_rules.create`, a
+direct chat through `AddressBook.create_direct_locked` and `thread_posts.write_post`, a brief job through
+`tasks.ensure_brief`, every brief run through `CronStore.add_run`, the brief's last reading through
+`AuthManager.mark_brief_seen`. Direct writes, each because no product writer takes a past time or a settled historical
+slot: the memory and proposal rows (the commands stamp `now()` and draw `gen_random_uuid()`; sealed with
+`envelope.encrypt`, keyed by `store.subject_token` and `slug_for`, as the commands do), backdating the thread/message
+and task timestamps, settling historical `chat.job_slot` rows, and the id and times of a brief job the step made.
+Decision cards are the product's own (`DecisionSpec.request`, `validate_answer`), tool labels its catalogue's in the
+configuration's locale.
 
 A text's dates (`{{<when>|<format>}}`) and ledger constants (`{{$key|format}}`) are written out, and so are its computed
 values (`{{=metric|population|period|format}}`) and tables (`{{#name}}`): each metric is the query of
@@ -289,7 +296,7 @@ def value(c, metric, pop, period, at, zone, bounds=None, extra=None):
     catalogue, the task's schedule or its query (`c['measure']`); `bounds` replaces the period's, `extra` adds variables
     (a table's row)."""
     from traciora.core.scheduling import schedule_words
-    from traciora.core.tools.workspace.scheduled_tasks import tasks
+    from traciora.core.tools.workspace.scheduled_tasks import repeating, tasks
 
     if metric in SLICE:
         raise Held("slice", metric)
@@ -300,7 +307,7 @@ def value(c, metric, pop, period, at, zone, bounds=None, extra=None):
     if metric == "tasks.next_run":
         task = next(x for x in c["files"]["tasks"]["tasks"] if x["id"] == pop["task"])
         expr = schedule_words.build(task["schedule"]["days"], task["schedule"]["times"], min_gap=tasks.MIN_INTERVAL_MINUTES)
-        return tasks.next_due(expr, c["zone"], at)
+        return repeating.following(expr, at - dt.timedelta(seconds=1), c["zone"])
     store = QUERIES[metric][0]
     if period == "prev_shift":  # metrics.json: the person's last worked day before the instant
         d = worked(c["a"], int(pop["person"]), at.astimezone(zone).date(), -1)
@@ -540,6 +547,7 @@ def threads(c):
     from traciora.core.agents.skill_registry import tool_label
     from traciora.core.common.i18n import t
     from traciora.core.human_decision import validate_answer
+    from traciora.core.system_ids import digit_free_id
     from traciora.core.tools.workspace.board.decisions import CREATE_TASK_DECISION
     from traciora.core.tools.workspace.memory.memory_tools import DECISIONS
     from traciora.core.tools.workspace.scheduled_tasks.tasks import decisions
@@ -550,7 +558,10 @@ def threads(c):
     out, bound = [], {}
 
     def build(thread):
-        cid, owner, hold, binds = str(ids.uuid("thread", thread["key"], cfg)), c["who"][thread["owner"]], [], {}
+        cid_uuid = ids.uuid("thread", thread["key"], cfg)
+        cid, thread_id = str(cid_uuid), digit_free_id("thr", raw=cid_uuid.bytes)
+        owner, hold, binds = c["who"][thread["owner"]], [], {}
+        person_id = owner.get("person") or str(ids.uuid("person", thread["owner"], cfg))
 
         def written(text, when, where, blocks=None):
             try:
@@ -599,10 +610,9 @@ def threads(c):
         metadata = {ANSWER_TRACES_KEY: traces, ANSWER_FEEDBACK_KEY: thumbs}
         if turns:
             metadata["memory_sql_provenance"] = {"login_id": owner["login"], "conversation_id": cid, "turns": turns}
-        row = {"id": cid, "manager_id": owner["account"], "title": thread["title"],
-               "created_at": utc(first), "replied_at": utc(last, "%Y-%m-%d %H:%M:%S.%f")[:-3],
-               "read_at": utc(last + GAP, "%Y-%m-%d %H:%M:%S.%f")[:-3],
-               "payload": {"schema_version": MEMORY_SCHEMA_VERSION, "user_id": cid, "last_updated": last.isoformat(),
+        row = {"id": cid, "thread_id": thread_id, "person_id": person_id, "manager_id": owner["account"],
+               "title": thread["title"], "created_at": first, "replied_at": last, "read_at": last + GAP,
+               "payload": {"schema_version": MEMORY_SCHEMA_VERSION, "user_id": thread_id, "last_updated": last.isoformat(),
                            "message_count": len(messages), "metadata": metadata, "messages": messages}}
         return row, binds, hold
 
@@ -761,8 +771,9 @@ def jobs(c, bound):
     from traciora.core.common.prompts import load_client_prompt
     from traciora.core.common.i18n import t
     from traciora.core.scheduling import schedule_words
+    from traciora.core.system_ids import digit_free_id
     from traciora.core.tools.workspace import brief
-    from traciora.core.tools.workspace.scheduled_tasks import tasks
+    from traciora.core.tools.workspace.scheduled_tasks import repeating, tasks
 
     cfg, T, zone, f = c["cfg"], c["T"], c["zone"], c["files"]["tasks"]
     prose = f["prose_version"]
@@ -811,9 +822,9 @@ def jobs(c, bound):
         made = bound[key] if "created_in" in task else hour(c, f"{key}:created", owner["zone"], day(c, task["created"]))
         prompt = fill(c, task["prompt"], made.astimezone(zone).date(), key)
         def nth(until):  # the run of due time `until` is the task's n-th
-            n, due = 0, tasks.next_due(expr, zone, made)
+            n, due = 0, repeating.following(expr, made - dt.timedelta(seconds=1), zone)
             while due <= until:
-                n, due = n + 1, tasks.next_due(expr, zone, due + dt.timedelta(seconds=1))
+                n, due = n + 1, repeating.following(expr, due, zone)
             return n
 
         last, runs = tasks.last_due(expr, zone, T), []
@@ -832,8 +843,11 @@ def jobs(c, bound):
         runs.append(run(key, case, wording, answered(key, task["cases"][case][wording - 1], last, owner["zone"], f"{key} {case}/{wording} {last:%Y-%m-%d}",
                                                      task.get("blocks")), prompt, last, last, 20 + ids.number("seconds", f"{key}:last", cfg) % 71))
         runs.sort(key=lambda r: r["started_at"])
+        task_thread_id = digit_free_id("thr", raw=ids.uuid("task-thread", key, cfg).bytes)
+        person_id = owner.get("person") or str(ids.uuid("person", task["owner"]["slot"], cfg))
         out.append({"key": key, "id": ids.number("task", key, cfg), "brief": False, "owner": owner["account"],
-                    "slug": tasks._slugify(task["name"], owner["account"]), "name": task["name"], "cron_expr": expr, "prompt": prompt,
+                    "person_id": person_id, "thread_id": task_thread_id, "name": task["name"], "cron_expr": expr,
+                    "times": task["schedule"]["times"], "days": task["schedule"]["days"], "prompt": prompt,
                     "at": made, "runs": runs, "seen": None})
     briefs = f["briefs"]
     reads = {b["owner"]["slot"]: b for b in briefs["at_t"]}
@@ -880,6 +894,108 @@ def jobs(c, bound):
     return made
 
 
+GROUP_SEED = {
+    "en": {
+        "key": "front-desk",
+        "title": "East Main front desk",
+        "founder": "4",
+        "members": ["5", "6"],
+        "grant": "junior",
+        "posts": [
+            ("4", "Morning all. Bay 2 opens at 7:30 for the carryover brake job; let's keep the first walk-in slots for quick checks."),
+            ("6", "Got it, Greg. I'll handle the early check-ins and update the callback list before 9:00."),
+            ("5", "Sounds good. I'll take the walk-ins and flag Randy if anything needs a road test."),
+        ],
+        "task": {
+            "name": "Morning desk handoff",
+            "prompt": "Monday through Saturday before opening, list today's scheduled shifts at East Main and any open board tasks due today for the front desk. Keep it short, one line per item.",
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat"],
+            "times": ["07:00"],
+        },
+    },
+    "ru": {
+        "key": "front-desk",
+        "title": "Приёмка на Московском",
+        "founder": "4",
+        "members": ["6", "29"],
+        "grant": "junior",
+        "posts": [
+            ("4", "Доброе утро. Второй пост с 9:00 занят вчерашней машиной — не закончили тормоза. Первые окна без записи оставляем под быстрый осмотр."),
+            ("6", "Хорошо, Сергей Анатольевич. Возьму утренние заезды и до 10:00 разберу список обратных звонков."),
+            ("29", "Хорошо. Машины без записи беру на себя. Если понадобится контрольная поездка — позову Михалыча."),
+        ],
+        "task": {
+            "name": "Передача смены на приёмке",
+            "prompt": "Каждый день перед открытием покажи смены на сегодня на Московском шоссе и открытые задачи для приёмки на доске со сроком сегодня. Коротко, по строке на пункт.",
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+            "times": ["08:30"],
+        },
+    },
+}
+DIRECT_SEED = {
+    "en": {
+        "key": "2-22",
+        "owner": "2",
+        "peer": "22",
+        "posts": [
+            ("2", "Dale, do you have the supplier switch dates for Charlotte Pike yet? Marcus is ready to take the orders."),
+            ("22", "Not yet. I'll check with Marcus and update the card."),
+        ],
+    },
+    "ru": {
+        "key": "2-22",
+        "owner": "2",
+        "peer": "22",
+        "posts": [
+            ("2", "Ринат Фаридович, у вас уже есть сроки перевода Технической на нашего поставщика? Мещеряков готов забрать заказы."),
+            ("22", "Пока нет. Уточню у Мещерякова и обновлю карточку."),
+        ],
+    },
+}
+
+
+def shared_chats(c):
+    """One group chat (with its assistant, three posts and one group scheduled task) and one direct chat between two
+    people, in the seed's cast and voices."""
+    from traciora.core.system_ids import digit_free_id
+
+    cfg, ranks = c["cfg"], c["ranks"]
+    g = GROUP_SEED[cfg]
+    g_people = (int(g["founder"]), *(int(s) for s in g["members"]))
+    g_prev = c["a"]["T"].date() - dt.timedelta(1)
+    while not all(c["a"]["works"](s, g_prev) for s in g_people):
+        g_prev -= dt.timedelta(1)
+    places = inputs.load(f"tenant/roles-and-places.{cfg}.json")["places"]
+    main_hours = next(p["business_hours"] for p in places if p["key"] == "main")
+    opens_hm = main_hours[DOW[g_prev.weekday()]][0][0]
+    g_at = at(g_prev, opens_hm, c["home"]) + dt.timedelta(minutes=5 + ids.number("group-minute", g["key"], cfg) % 30)
+    group = {
+        "key": g["key"],
+        "thread_id": digit_free_id("thr", raw=ids.uuid("group", g["key"], cfg).bytes),
+        "title": g["title"],
+        "founder": g["founder"],
+        "members": list(g["members"]),
+        "grant_rank": ranks[g["grant"]],
+        "at": g_at,
+        "posts": [{"slot": slot, "text": text, "at": g_at + dt.timedelta(minutes=2 * i)}
+                  for i, (slot, text) in enumerate(g["posts"])],
+        "task": dict(g["task"]),
+    }
+    d = DIRECT_SEED[cfg]
+    d_prev = worked(c["a"], int(d["peer"]), c["a"]["T"].date(), -1)
+    d_at = hour(c, f"direct:{d['key']}", c["home"], d_prev)
+    direct = {
+        "key": d["key"],
+        "thread_id": digit_free_id("thr", raw=ids.uuid("direct", d["key"], cfg).bytes),
+        "owner": d["owner"],
+        "peer": d["peer"],
+        "at": d_at,
+        "posts": [{"slot": slot, "text": text, "at": d_at + dt.timedelta(minutes=3 * i)}
+                  for i, (slot, text) in enumerate(d["posts"])],
+    }
+    return [group], [direct]
+
+
 def records(c):
     """Everything the step writes, as rows and payloads, for the configuration's locale; nothing is written."""
     from traciora.core.common.i18n import locale_scope
@@ -888,7 +1004,9 @@ def records(c):
         conversations, bound = threads(c)
         personal, wrong = notes(c, bound)
         business, proposals, refused = team(c, bound)
+        group_chats, direct_chats = shared_chats(c)
         return {"threads": conversations, "notes": personal + business, "proposals": proposals, "jobs": jobs(c, bound),
+                "group_chats": group_chats, "direct_chats": direct_chats,
                 "wrong": wrong + refused, "held": c["held"], "resolved": c["resolved"]}
 
 
@@ -912,17 +1030,23 @@ def people(cfg, conn):
     T = a["T"].date()
     ranks = dict(conn.execute("SELECT key, rank FROM core.access_level WHERE active").fetchall())
     zones = {p["key"]: p["tz"] for p in inputs.load(f"tenant/roles-and-places.{cfg}.json")["places"]}
+    postings: dict[str, list[str]] = {}
+    for pid, lid in conn.execute("SELECT person_id::text, location_id::text FROM identity.person_location"
+                                 " WHERE valid_to IS NULL OR valid_to >= %s", (T,)).fetchall():
+        postings.setdefault(pid, []).append(lid)
     auth, who = AuthManager(), {}
     for s in inputs.load("tenant/ladder.json")["slots"]:
         if s["rank"] == "none":
             continue
+        person_id = str(ids.uuid("person", s["slot"], cfg))
         found = conn.execute("SELECT id::text, actor_id::text FROM identity.login WHERE person_id = %s",
-                             (str(ids.uuid("person", s["slot"], cfg)),)).fetchone()
+                             (person_id,)).fetchone()
         account = auth.get_manager_by_username(s[f"username_{cfg}"], include_inactive=True)
         if found is None or account is None:
             raise SystemExit(f"assistant: slot {s['slot']} has no sign-in; run the step people first")
         shifts = brief_shifts(conn, None, accounts=brief._logins([account["id"]]), days=[T + dt.timedelta(n) for n in range(-2, 3)])
-        who[s["slot"]] = {"login": found[0], "actor": found[1], "account": int(account["id"]), "rank": ranks[s["rank"]],
+        who[s["slot"]] = {"person": person_id, "login": found[0], "actor": found[1], "account": int(account["id"]),
+                          "rank": ranks[s["rank"]], "sites": tuple(sorted(set(postings.get(person_id, ())))),
                           "zone": ZoneInfo(zones[s["home"]] if s["home"] else inputs.value("geo.home_zone", cfg)),
                           "shifts": shifts.get(int(account["id"]), [])}
     who["agent"] = {"actor": actor(conn, "agent", MODEL)}
@@ -954,15 +1078,42 @@ def mapping(cfg, client_id):
         yield conn, context(cfg, a, who, product_sha(), scheduler_zone(), measurer(shop, conn), found_ids(cfg, manifest.read(dsn), conn)) | {"ranks": ranks}
 
 
+def _backdate_thread(connect, sid, created_at, timestamps, *, replied_at=None, read_at=None):
+    """Align thread/entry/member timestamps to the seed's historical instants (no product writer takes a past time)."""
+    from traciora.core.auth.thread_address import transaction
+
+    with transaction(connect) as cur:
+        cur.execute("update chat.thread set created_at=%s where id=%s", (created_at, sid))
+        if timestamps:
+            cur.executemany(
+                "update chat.entry set created_at=%s where thread_id=%s and publication=%s",
+                [(ts, sid, i) for i, ts in enumerate(timestamps, 1)],
+            )
+        cur.execute(
+            "update chat.thread_member set joined_at=%s,"
+            " replied_at=coalesce(%s, replied_at), read_at=coalesce(%s, read_at)"
+            " where thread_id=%s and left_at is null",
+            (created_at, replied_at, read_at, sid),
+        )
+
+
 def step(cfg, client_id, replace):
+    from langchain_core.messages import AIMessage, HumanMessage
+    from traciora.core import thread_db
+    from traciora.core.agents import thread_grant, thread_posts, thread_seed
     from traciora.core.agents.agent_memory import FileBasedMemory
+    from traciora.core.agents.thread_store import _Transcript
     from traciora.core.auth.manager import AuthManager
+    from traciora.core.auth.thread_address import AddressBook, FrozenAddresses, Owner, transaction
     from traciora.core.commands.memory import PCOL
+    from traciora.core.common.paths import chat_memory_dir
     from traciora.core.memory.store import COL
     from traciora.core.scheduling.cron_store import CronStore
     from traciora.core.security import envelope
-    from traciora.core.tools.workspace.scheduled_tasks import tasks
+    from traciora.core.security.pii_runtime import CONTEXT_VERSION
+    from traciora.core.tools.workspace.scheduled_tasks import group_rules, occurrences, repeating, tasks
 
+    thread_db.require_dsn()
     if replace:
         reset(cfg, client_id)
     auth = AuthManager()
@@ -972,6 +1123,7 @@ def step(cfg, client_id, replace):
         built = records(c)
         if built["wrong"]:
             raise SystemExit("assistant: the seed files and the product disagree:\n  " + "\n  ".join(built["wrong"]))
+        who = c["who"]
         for row in built["notes"]:
             sealed = {f"{k}_enc": envelope.encrypt(row[k], COL[k]) for k in ("subject", "text", "why", "how_to_apply")}
             values = {k: row[k] for k in MEMORY if k in row} | sealed
@@ -982,65 +1134,168 @@ def step(cfg, client_id, replace):
             conn.execute(f"INSERT INTO platform.proposal ({', '.join(values)}) VALUES ({', '.join(['%s'] * len(values))})", list(values.values()))
         questions = gaps.write(conn, cfg, c["a"])
         conn.commit()
-    memory, rows = FileBasedMemory(), len(built["notes"]) + len(built["proposals"]) + questions
-    with contextlib.closing(sqlite3.connect(auth.db_path)) as db:
-        for t in built["threads"]:
-            db.execute("INSERT INTO conversations (id, manager_id, title, created_at, replied_at, read_at, title_set_by_person) VALUES (?, ?, ?, ?, ?, ?, 0)",
-                       (t["id"], t["manager_id"], t["title"], t["created_at"], t["replied_at"], t["read_at"]))
-        db.commit()
+    rows = len(built["notes"]) + len(built["proposals"]) + questions
+    transcripts = chat_memory_dir()
+    transcripts.mkdir(parents=True, exist_ok=True)
+    book = AddressBook(thread_db.connection, FrozenAddresses(Path(auth.db_path), transcripts))
     for t in built["threads"]:
-        memory._write_payload(memory._get_file_path(t["id"]), t["payload"])
-    rows += 2 * len(built["threads"])
+        owner = Owner(t["person_id"], t["manager_id"])
+        sid = t["thread_id"]
+        if not book.create(sid, owner, t["title"]):
+            raise RuntimeError(f"assistant: could not create thread {sid}")
+        memory = _Transcript(thread_db.connection, sid, owner)
+        memory.begin_model_context(sid, CONTEXT_VERSION)
+        msgs = [FileBasedMemory._dict_to_message(m) for m in t["payload"]["messages"]]
+        if not thread_seed.seed_history(thread_db.connection, sid, owner, msgs):
+            raise RuntimeError(f"assistant: could not seed history for {sid}")
+        if not memory.update_metadata(sid, lambda state, meta=t["payload"]["metadata"]: state | meta):
+            raise RuntimeError(f"assistant: could not write metadata for {sid}")
+        memory.mark_read(sid, memory.snapshot(sid).reply_revision)
+        _backdate_thread(thread_db.connection, sid, t["created_at"], [m["timestamp"] for m in t["payload"]["messages"]],
+                         replied_at=t["replied_at"], read_at=t["read_at"])
+        rows += 1 + len(msgs)
     store = CronStore(auth.db_path)
+    prose = inputs.load(f"assistant/{cfg}/tasks.json")["prose_version"]
     for job in built["jobs"]:
         if job["brief"]:
             made = tasks.ensure_brief(store, auth, manager_id=job["owner"], locale=cfg)
-        else:
-            slug, n = job["slug"], 1
-            while store.get_prompt_job(slug):
-                n, slug = n + 1, f"{job['slug'][:56]}-{n + 1}"
-            job["slug"] = slug
-            made = store.create_prompt_job(slug=slug, name=job["name"], cron_expr=job["cron_expr"], prompt_text=tasks._seal(auth, job["prompt"]),
-                                           output_kind="store", output_chat_id=None, created_by=job["owner"])
-        if made:  # the job is this step's: its id and its time are the seed's
-            with contextlib.closing(sqlite3.connect(auth.db_path)) as db:
-                db.execute("UPDATE cron_prompt_jobs SET id = ?, created_at = ?, updated_at = ? WHERE slug = ?",
-                           (job["id"], utc(job["at"]), utc(job["at"]), job["slug"]))
-                db.commit()
+            if made:  # the job is this step's: its id and its time are the seed's
+                with contextlib.closing(sqlite3.connect(auth.db_path)) as db:
+                    db.execute("UPDATE cron_prompt_jobs SET id = ?, created_at = ?, updated_at = ? WHERE slug = ?",
+                               (job["id"], utc(job["at"]), utc(job["at"]), job["slug"]))
+                    db.commit()
+                rows += 1
+            for r in job["runs"]:
+                fields = {k: v for k, v in r.items() if k not in ("key", "answer", "instruction")}
+                if "instruction" in r:
+                    fields |= {"answer_enc": tasks._seal(auth, r["answer"]), "instruction_enc": tasks._seal(auth, r["instruction"])}
+                store.add_run(task_slug=job["slug"], owner_id=job["owner"], **fields)
+                rows += 1
+            if job["seen"]:
+                auth.mark_brief_seen(job["owner"], job["seen"])
+            continue
+        owner = Owner(job["person_id"], job["owner"])
+        sid = job["thread_id"]
+        if not book.create(sid, owner, job["name"]):
+            raise RuntimeError(f"assistant: could not create task thread {sid}")
+        memory = _Transcript(thread_db.connection, sid, owner)
+        memory.change_title(sid, job["name"], revision=0, manual=True)
+        made = repeating.change(book, owner, sid, "schedule_task", {
+            "name": job["name"], "prompt": job["prompt"], "times": job["times"], "days": job["days"], "here": True,
+        }, commit=True)
+        task_id = made["id"]
+        rows += 1
+        run_msgs, run_stamps, last_reply = [], [], None
+        for idx, r in enumerate(job["runs"], 1):
+            due_dt = dt.datetime.fromisoformat(r["due_at"] or r["started_at"])
+            started_dt = dt.datetime.fromisoformat(r["started_at"])
+            finished_dt = dt.datetime.fromisoformat(r["finished_at"])
+            state = {"ok": "answered", "failed": "failed", "skipped": "skipped"}[r["status"]]
+            with transaction(thread_db.connection) as cur:
+                occurrences.due(task_id, sid, owner, due_dt, r["instruction"], cur=cur, repeating=True)
+                cur.execute("select turn_id from chat.job_slot where task_id=%s and due_at=%s", (task_id, due_dt))
+                turn_id = cur.fetchone()["turn_id"]
+                cur.execute(
+                    "update chat.job_slot set state=%s, reason=%s, instruction_enc=null, deadline=%s, finished_at=%s"
+                    " where turn_id=%s",
+                    (state, r.get("error_text"), started_dt + occurrences.RUN_LIMIT if state != "skipped" else None,
+                     finished_dt, turn_id),
+                )
+            if state != "skipped":
+                run_msgs.append(HumanMessage(content=r["instruction"], additional_kwargs={
+                    "timestamp": r["started_at"], "turn_id": turn_id, "scheduled": True}))
+                run_stamps.append(r["started_at"])
+                if r.get("answer") is not None:
+                    run_msgs.append(AIMessage(content=r["answer"], additional_kwargs={
+                        "timestamp": r["finished_at"], "turn_id": turn_id,
+                        "seed": {"seed": inputs.SEED.name, "prose": prose, "item": f"{job['key']}#{idx}"}},
+                        response_metadata={"model_name": MODEL}))
+                    run_stamps.append(r["finished_at"])
+                    last_reply = finished_dt
             rows += 1
-        for r in job["runs"]:
-            fields = {k: v for k, v in r.items() if k not in ("key", "answer", "instruction")}
-            if "instruction" in r:
-                fields |={"answer_enc": tasks._seal(auth, r["answer"]), "instruction_enc": tasks._seal(auth, r["instruction"])}
-            store.add_run(task_slug=job["slug"], owner_id=job["owner"], **fields)
+        if run_msgs:
+            memory.begin_model_context(sid, CONTEXT_VERSION)
+            if not thread_seed.seed_history(thread_db.connection, sid, owner, run_msgs):
+                raise RuntimeError(f"assistant: could not seed task runs for {sid}")
+            memory.mark_read(sid, memory.snapshot(sid).reply_revision)
+        with transaction(thread_db.connection) as cur:
+            cur.execute("update chat.repeating_task set created_at=%s where id=%s", (job["at"], task_id))
+        _backdate_thread(thread_db.connection, sid, job["at"], run_stamps,
+                         replied_at=last_reply, read_at=last_reply + GAP if last_reply else job["at"])
+    owner_of = lambda slot: Owner(who[slot]["person"], who[slot]["account"])  # noqa: E731
+    rank_by_person = {owner_of(s).person_id: w["rank"] for s, w in who.items() if s != "agent"}
+    sites_by_person = {owner_of(s).person_id: w["sites"] for s, w in who.items() if s != "agent"}
+    rank_by_manager = {w["account"]: w["rank"] for s, w in who.items() if s != "agent"}
+    for g in built["group_chats"]:
+        sid, founder = g["thread_id"], owner_of(g["founder"])
+        members = tuple(owner_of(s) for s in g["members"])
+        if not book.create(sid, founder, g["title"]):
+            raise RuntimeError(f"assistant: could not create group chat {sid}")
+        _Transcript(thread_db.connection, sid, founder).change_title(sid, g["title"], revision=0, manual=True)
+        with transaction(thread_db.connection) as cur:
+            thread_grant.convert(cur, sid, assistant_present=True, grant_rank=g["grant_rank"],
+                                 granted_by=founder.person_id, members_to_add=members,
+                                 rank_of=rank_by_person.get, sites_of=lambda pid: sites_by_person.get(pid, ()))
+            for post in g["posts"]:
+                thread_posts.write_post(cur, sid, owner_of(post["slot"]), post["text"],
+                                        additional_kwargs={"timestamp": post["at"].isoformat()})
+        if g.get("task"):
+            done = group_rules.create(book, founder, sid, g["task"], rank_of=rank_by_manager.get, commit=True)
+            with transaction(thread_db.connection) as cur:
+                cur.execute("update chat.repeating_task set created_at=%s where id=%s", (g["at"], done.task["id"]))
             rows += 1
-        if job["seen"]:
-            auth.mark_brief_seen(job["owner"], job["seen"])
+        for member in (founder, *members):
+            handle = _Transcript(thread_db.connection, sid, member)
+            handle.mark_read(sid, handle.snapshot(sid).reply_revision, through=len(g["posts"]))
+        last_post = g["posts"][-1]["at"]
+        _backdate_thread(thread_db.connection, sid, g["at"], [p["at"] for p in g["posts"]], read_at=last_post + GAP)
+        rows += 1 + len(g["posts"])
+    for d in built["direct_chats"]:
+        sid, owner, peer = d["thread_id"], owner_of(d["owner"]), owner_of(d["peer"])
+        with transaction(thread_db.connection) as cur:
+            book.create_direct_locked(cur, sid, owner, peer)
+            for post in d["posts"]:
+                thread_posts.write_post(cur, sid, owner_of(post["slot"]), post["text"],
+                                        additional_kwargs={"timestamp": post["at"].isoformat()})
+        for member in (owner, peer):
+            handle = _Transcript(thread_db.connection, sid, member)
+            handle.mark_read(sid, handle.snapshot(sid).reply_revision, through=len(d["posts"]))
+        last_post = d["posts"][-1]["at"]
+        _backdate_thread(thread_db.connection, sid, d["at"], [p["at"] for p in d["posts"]], read_at=last_post + GAP)
+        rows += 1 + len(d["posts"])
     return rows
 
 
 def own(cfg):
-    """The ids this step gives its rows in one configuration (`reset` takes both): memory, proposals, threads, jobs, runs."""
+    """The ids this step gives its rows in one configuration (`reset` takes both): memory, proposals, threads (UUIDs and
+    private thread ids), brief jobs and runs."""
+    from traciora.core.system_ids import digit_free_id
+
     f = {name: inputs.load(f"assistant/{cfg}/{name}.json") for name in FILES}
-    tasks = [t["id"] for t in f["tasks"]["tasks"]]
+    task_keys = [t["id"] for t in f["tasks"]["tasks"]]
     slots = f["tasks"]["briefs"]["jobs_for"]
-    keys = tasks + [f"brief-{s}" for s in slots]
+    brief_keys = [f"brief-{s}" for s in slots]
+    thread_uuids = ([ids.uuid("thread", t["id"], cfg) for t in f["threads"]["threads"]] +
+                    [ids.uuid("thread", f"auto:{n['id']}", cfg) for n in f["notes"]["notes"] if "auto" in n["source"]])
+    task_uuids = [ids.uuid("task-thread", k, cfg) for k in task_keys]
+    shared_uuids = [ids.uuid("group", GROUP_SEED[cfg]["key"], cfg), ids.uuid("direct", DIRECT_SEED[cfg]["key"], cfg)]
     return {"memory": [str(ids.uuid("note", n["id"], cfg)) for n in f["notes"]["notes"]] +
                       [str(ids.uuid("team_note", n["id"], cfg)) for n in f["team"]["team_notes"]],
             "proposals": [str(ids.uuid("proposal", p["id"], cfg)) for p in f["team"]["proposals"]],
-            "threads": [str(ids.uuid("thread", t["id"], cfg)) for t in f["threads"]["threads"]] +
-                       [str(ids.uuid("thread", f"auto:{n['id']}", cfg)) for n in f["notes"]["notes"] if "auto" in n["source"]],
-            "jobs": [ids.number("task", k, cfg) for k in tasks] + [ids.number("brief", s, cfg) for s in slots],
-            "runs": [run_id(cfg, k, i) for k in keys for i in range(RUNS_PER_JOB)],
+            "threads": [str(u) for u in thread_uuids],
+            "thread_ids": [digit_free_id("thr", raw=u.bytes) for u in thread_uuids + task_uuids + shared_uuids],
+            "jobs": [ids.number("brief", s, cfg) for s in slots],
+            "runs": [run_id(cfg, k, i) for k in brief_keys for i in range(RUNS_PER_JOB)],
             "readers": [b["owner"]["slot"] for b in f["tasks"]["briefs"]["at_t"]]}
 
 
 def reset(cfg, client_id):
-    """Both configurations' rows and files: the memory and proposal rows, the conversations with their chat files, the
-    jobs the step made with their runs, the runs it wrote, the readers' brief_seen_at. The night's actor stays, and so
-    do the unanswered questions, whose history is append-only (seeder/core/gaps.py)."""
-    from traciora.core.agents.agent_memory import FileBasedMemory
+    """Both configurations' rows: the memory and proposal rows in core, the seeded threads, tasks and runs in the
+    private threads database, and the brief jobs, runs and brief_seen_at in auth.db. The night's actor stays, and so do
+    the unanswered questions, whose history is append-only (seeder/core/gaps.py)."""
+    from traciora.core import thread_db
     from traciora.core.auth.manager import AuthManager
+    from traciora.core.auth.thread_address import transaction
     from traciora.core.core_db.engine import connect, tenant_dsn
 
     mine = [own(c) for c in ("en", "ru")]
@@ -1051,26 +1306,34 @@ def reset(cfg, client_id):
         for c in ("en", "ru"):
             gaps.clear(conn, c)
         conn.commit()
-    auth, memory = AuthManager(), FileBasedMemory()
+    thread_ids = pick("thread_ids")
+    if thread_db.configured_dsn() and thread_ids:
+        with transaction(thread_db.connection) as cur:
+            cur.execute("SET CONSTRAINTS ALL DEFERRED")
+            cur.execute("UPDATE chat.thread SET last_visible = NULL WHERE id = ANY(%s)", (thread_ids,))
+            for table, col in (("chat.message_mention", "thread_id"), ("chat.message_reaction", "thread_id"),
+                               ("chat.entry", "thread_id"), ("chat.retired_turn", "thread_id"),
+                               ("chat.reply", "thread_id"), ("chat.run", "thread_id"),
+                               ("chat.thread_state", "thread_id"), ("chat.repeating_task", "thread_id"),
+                               ("chat.job_slot", "thread_id"), ("chat.task_notice", "thread_id"),
+                               ("chat.thread_member", "thread_id"), ("chat.feed_event", "thread_id"),
+                               ("chat.admin_group_open", "thread_id"), ("chat.member_add", "thread_id"),
+                               ("chat.thread", "id"), ("chat.address", "id")):
+                cur.execute(f"DELETE FROM {table} WHERE {col} = ANY(%s)", (thread_ids,))
+    auth = AuthManager()
     usernames = {s["slot"]: s for s in inputs.load("tenant/ladder.json")["slots"]}
     readers = [a["id"] for m, c in zip(mine, ("en", "ru")) for a in (auth.get_manager_by_username(usernames[s][f"username_{c}"], include_inactive=True)
                                                                      for s in m["readers"]) if a]
     marks = lambda n: ",".join("?" * n)  # noqa: E731
     with contextlib.closing(sqlite3.connect(auth.db_path)) as db:
-        threads, jobs, runs = pick("threads"), pick("jobs"), pick("runs")
-        db.execute(f"DELETE FROM conversations WHERE id IN ({marks(len(threads))})", threads)
+        jobs, runs = pick("jobs"), pick("runs")
         slugs = [r[0] for r in db.execute(f"SELECT slug FROM cron_prompt_jobs WHERE id IN ({marks(len(jobs))})", jobs)]
-        db.execute(f"DELETE FROM cron_runs WHERE task_slug IN ({marks(len(slugs))})", slugs)
+        if slugs:
+            db.execute(f"DELETE FROM cron_runs WHERE task_slug IN ({marks(len(slugs))})", slugs)
         db.execute(f"DELETE FROM cron_prompt_jobs WHERE id IN ({marks(len(jobs))})", jobs)
         for chunk in range(0, len(runs), 500):
             db.execute(f"DELETE FROM cron_runs WHERE id IN ({marks(len(runs[chunk:chunk + 500]))})", runs[chunk:chunk + 500])
-        # brief_seen_at only says which of a brief job's briefs its reader has seen; a reader whose job the step made loses
-        # that job with all its briefs here, so no reading of theirs is left to keep: null is the account's state before it
         readers = [r for r in readers if f"brief-{r}" in slugs]
         if readers:
             db.execute(f"UPDATE managers SET brief_seen_at = NULL WHERE id IN ({marks(len(readers))})", readers)
         db.commit()
-    for thread in threads:
-        path = memory._get_file_path(thread)
-        path.unlink(missing_ok=True)
-        Path(path).with_suffix(".lock").unlink(missing_ok=True)

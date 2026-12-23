@@ -17,6 +17,7 @@ import json
 import os
 import sqlite3
 import sys
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -55,11 +56,17 @@ def main():
     parser.add_argument("--cfg", choices=("en", "ru"), required=True)
     parser.add_argument("--client-id", default="demo")
     args = parser.parse_args()
-    from traciora.core.agents.agent_memory import FileBasedMemory
+    from traciora.core import thread_db
+    from traciora.core.agents import thread_grant
+    from traciora.core.agents.thread_store import _Transcript
+    from traciora.core.auth import direct_chats
     from traciora.core.auth.manager import AuthManager
+    from traciora.core.auth.thread_address import Owner, transaction
     from traciora.core.commands.memory import PCOL
     from traciora.core.memory.store import COL
     from traciora.core.security import envelope
+    from traciora.core.system_ids import digit_free_id
+    from traciora.core.tools.workspace.scheduled_tasks import delivery, group_rules, repeating
     from traciora.core.tools.workspace.scheduled_tasks.tasks import read_stored_text
 
     os.environ["SEED_AT"] = manifest.read(manifest.shop_dsn(args.client_id))["asked"]
@@ -74,53 +81,104 @@ def main():
         sources = [str(r[0]) for r in conn.execute("SELECT source_conversation_id FROM platform.memory WHERE id = ANY(%s::uuid[]) AND scope = 'personal'",
                                                     (own["memory"],))]
         built = assistant.records(c)
-    auth, memory, wrong = AuthManager(), FileBasedMemory(), []
-    held_threads = {str(ids.uuid("thread", h["item"].removeprefix("thread "), args.cfg)) for h in built["held"] if h["loaded"] == "nothing"}
+        who = c["who"]
+    auth, wrong = AuthManager(), []
+    held_threads = {digit_free_id("thr", raw=ids.uuid("thread", h["item"].removeprefix("thread "), args.cfg).bytes)
+                    for h in built["held"] if h["loaded"] == "nothing"}
     stored_texts = list(sealed)
+    for t in built["threads"]:
+        owner = Owner(t["person_id"], t["manager_id"])
+        sid = t["thread_id"]
+        try:
+            snap = _Transcript(thread_db.connection, sid, owner).snapshot(sid)
+        except Exception as exc:
+            wrong.append(f"thread {sid}: missing ({type(exc).__name__})")
+            continue
+        got_msgs = [r.value() for r in snap.records]
+        stored_texts += [snap.title, json.dumps(got_msgs, ensure_ascii=False)]
+        if snap.title != t["title"]:
+            wrong.append(f"thread {sid}: title {snap.title!r}, not {t['title']!r}")
+        if got_msgs != t["payload"]["messages"]:
+            wrong.append(f"thread {sid}: messages differ")
+        got_meta = {k: snap.metadata.get(k) for k in t["payload"]["metadata"]}
+        if got_meta != t["payload"]["metadata"]:
+            wrong.append(f"thread {sid}: metadata differs")
+    jobs = runs = 0
     with contextlib.closing(sqlite3.connect(auth.db_path)) as db:
         db.row_factory = sqlite3.Row
-        for t in built["threads"]:
-            row = db.execute("SELECT * FROM conversations WHERE id = ?", (t["id"],)).fetchone()
-            want = {k: t[k] for k in ("manager_id", "title", "created_at", "replied_at", "read_at")}
-            if row is None or {k: row[k] for k in want} != want or row["title_set_by_person"] != 0 or row["subject_json"] is not None:
-                wrong.append(f"conversation {t['id']}: {dict(row) if row else 'missing'}")
-            path = memory._get_file_path(t["id"])
-            stored = memory._read_payload_strict(path) if path.exists() else {}
-            stored_texts += [row["title"] if row else "", json.dumps(stored.get("messages"), ensure_ascii=False)]
-            # what the product adds on reading a thread (the model's context archive, a later save time) is its own
-            mine = {k: v for k, v in stored.items() if k != "last_updated"} | {"metadata": {k: stored.get("metadata", {}).get(k) for k in t["payload"]["metadata"]}}
-            if mine != {k: v for k, v in t["payload"].items() if k != "last_updated"}:
-                wrong.append(f"chat file of {t['id']}: {'differs' if path.exists() else 'missing'}")
-        jobs = runs = 0
         for job in built["jobs"]:
-            row = db.execute("SELECT * FROM cron_prompt_jobs WHERE slug LIKE ? AND created_by = ? AND name = ?",
-                             (job["slug"] + "%", job["owner"], job["name"])).fetchone()
-            if row is None or row["cron_expr"] != job["cron_expr"] or read_stored_text(auth, row["prompt_text"]) != job["prompt"] or row["output_kind"] != "store":
-                wrong.append(f"job {job['key']}: {'differs' if row else 'missing'}")
+            if job["brief"]:
+                row = db.execute("SELECT * FROM cron_prompt_jobs WHERE slug LIKE ? AND created_by = ? AND name = ?",
+                                 (job["slug"] + "%", job["owner"], job["name"])).fetchone()
+                if row is None or row["cron_expr"] != job["cron_expr"] or read_stored_text(auth, row["prompt_text"]) != job["prompt"] or row["output_kind"] != "store":
+                    wrong.append(f"job {job['key']}: {'differs' if row else 'missing'}")
+                    continue
+                jobs += 1
+                stored_texts.append(read_stored_text(auth, row["prompt_text"]))
+                for r in job["runs"]:
+                    got = db.execute("SELECT * FROM cron_runs WHERE id = ?", (r["id"],)).fetchone()
+                    fields = {k: v for k, v in r.items() if k not in ("key", "id", "answer", "instruction")}
+                    if got is None or {k: got[k] for k in fields} != fields or got["task_slug"] != row["slug"] or got["owner_id"] != job["owner"] or (
+                            "instruction" in r and (read_stored_text(auth, got["answer_enc"]) if got["answer_enc"] else None,
+                                                    read_stored_text(auth, got["instruction_enc"])) != (r["answer"], r["instruction"])):
+                        wrong.append(f"run {r['id']} of {job['key']}: {'differs' if got else 'missing'}")
+                    else:
+                        runs += 1
+                        stored_texts += [read_stored_text(auth, got[k]) for k in ("answer_enc", "instruction_enc") if got[k]]
+                if job["seen"] and auth.brief_seen(job["owner"]) != job["seen"]:
+                    wrong.append(f"brief_seen_at of {job['key']}: {auth.brief_seen(job['owner'])}, not {job['seen']}")
+                continue
+            owner = Owner(job["person_id"], job["owner"])
+            found = repeating.definitions(owner, sid=job["thread_id"])
+            if len(found) != 1 or found[0]["name"] != job["name"] or found[0]["prompt"] != job["prompt"] or found[0]["timetable"] != job["cron_expr"]:
+                wrong.append(f"job {job['key']}: {'differs' if found else 'missing'}")
                 continue
             jobs += 1
-            stored_texts.append(read_stored_text(auth, row["prompt_text"]))
-            if row["id"] != job["id"] and not job["brief"]:
-                wrong.append(f"job {job['key']}: id {row['id']}, not {job['id']}")
-            for r in job["runs"]:
-                got = db.execute("SELECT * FROM cron_runs WHERE id = ?", (r["id"],)).fetchone()
-                fields = {k: v for k, v in r.items() if k not in ("key", "id", "answer", "instruction")}
-                if got is None or {k: got[k] for k in fields} != fields or got["task_slug"] != row["slug"] or got["owner_id"] != job["owner"] or (
-                        "instruction" in r and (read_stored_text(auth, got["answer_enc"]) if got["answer_enc"] else None,
-                                                read_stored_text(auth, got["instruction_enc"])) != (r["answer"], r["instruction"])):
-                    wrong.append(f"run {r['id']} of {job['key']}: {'differs' if got else 'missing'}")
+            stored_texts.append(found[0]["prompt"])
+            got_runs = list(reversed((delivery.runs(owner, found[0]["id"]) or {}).get("runs") or []))
+            if len(got_runs) != len(job["runs"]):
+                wrong.append(f"runs of {job['key']}: {len(got_runs)}, not {len(job['runs'])}")
+                continue
+            for r, got in zip(job["runs"], got_runs):
+                want_state = {"ok": "answered", "failed": "failed", "skipped": "skipped"}[r["status"]]
+                if got["status"] != want_state or got["instruction"] != r["instruction"] or got["answer"] != r.get("answer"):
+                    wrong.append(f"run of {job['key']}: differs")
                 else:
                     runs += 1
-                    stored_texts += [read_stored_text(auth, got[k]) for k in ("answer_enc", "instruction_enc") if got[k]]
-            if job["seen"] and auth.brief_seen(job["owner"]) != job["seen"]:
-                wrong.append(f"brief_seen_at of {job['key']}: {auth.brief_seen(job['owner'])}, not {job['seen']}")
-        for cid in held_threads:
-            if db.execute("SELECT 1 FROM conversations WHERE id = ?", (cid,)).fetchone():
-                wrong.append(f"conversation {cid} is stored, but held back")
-        rows = {r[0] for r in db.execute(f"SELECT id FROM conversations WHERE id IN ({','.join('?' * len(sources))})", sources)}
-    unlinked = [s for s in sources if s not in rows]
+                    stored_texts += [x for x in (got["answer"], got["instruction"]) if x]
+    owner_of = lambda slot: Owner(who[slot]["person"], who[slot]["account"])  # noqa: E731
+    rank_by_manager = {w["account"]: w["rank"] for s, w in who.items() if s != "agent"}
+    for g in built["group_chats"]:
+        founder = owner_of(g["founder"])
+        snap = _Transcript(thread_db.connection, g["thread_id"], founder).snapshot(g["thread_id"])
+        if not snap.is_group or snap.title != g["title"] or len(snap.visible) != len(g["posts"]):
+            wrong.append(f"group chat {g['key']}: differs")
+        with transaction(thread_db.connection) as cur:
+            grant = thread_grant.get_grant(cur, g["thread_id"])
+        if grant is None or not grant.assistant_present or grant.grant_rank != g["grant_rank"]:
+            wrong.append(f"group chat {g['key']}: assistant grant differs")
+        listed = group_rules.listing(thread_db.connection, founder, g["thread_id"], rank_by_manager.get) or []
+        if len(listed) != (1 if g.get("task") else 0):
+            wrong.append(f"group chat {g['key']}: expected group scheduled task")
+    for d in built["direct_chats"]:
+        owner, peer = owner_of(d["owner"]), owner_of(d["peer"])
+        pairs = direct_chats.published_pairs(thread_db.connection, owner)
+        if pairs.get(peer.person_id) != d["thread_id"]:
+            wrong.append(f"direct chat {d['key']}: missing from published_pairs")
+        snap = _Transcript(thread_db.connection, d["thread_id"], owner).snapshot(d["thread_id"])
+        if len(snap.visible) != len(d["posts"]):
+            wrong.append(f"direct chat {d['key']}: posts differ")
+    with transaction(thread_db.connection) as cur:
+        for sid in held_threads:
+            cur.execute("select 1 from chat.address where id=%s", (sid,))
+            if cur.fetchone():
+                wrong.append(f"thread {sid} is stored, but held back")
+        want_tids = {s: digit_free_id("thr", raw=uuid.UUID(s).bytes) for s in sources}
+        cur.execute("select id from chat.address where id = any(%s)", (list(want_tids.values()),))
+        present = {r["id"] for r in cur.fetchall()}
+    unlinked = [s for s, tid in want_tids.items() if tid not in present]
     if unlinked:
-        wrong.append(f"{len(unlinked)} notes name a chat with no conversations row: {unlinked[:3]}")
+        wrong.append(f"{len(unlinked)} notes name a chat with no chat.address row: {unlinked[:3]}")
     templated = sum(1 for text in stored_texts if "{{" in text)
     if templated:
         wrong.append(f"{templated} stored texts carry a template")
