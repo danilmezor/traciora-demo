@@ -902,53 +902,53 @@ GROUP_SEED = {
         "members": ["5", "6"],
         "grant": "junior",
         "posts": [
-            ("4", "Morning all. Bay 2 opens at 8:00 for the carryover brake job; let's keep the first walk-in slots for quick checks."),
+            ("4", "Morning all. Bay 2 opens at 7:30 for the carryover brake job; let's keep the first walk-in slots for quick checks."),
             ("6", "Got it, Greg. I'll handle the early check-ins and update the callback list before 9:00."),
             ("5", "Sounds good. I'll take the walk-ins and flag Randy if anything needs a road test."),
         ],
         "task": {
             "name": "Morning desk handoff",
-            "prompt": "Each weekday before opening, list today's scheduled shifts at East Main and any open board tasks due today for the front desk. Keep it short, one line per item.",
-            "days": ["mon", "tue", "wed", "thu", "fri"],
-            "times": ["07:30"],
+            "prompt": "Monday through Saturday before opening, list today's scheduled shifts at East Main and any open board tasks due today for the front desk. Keep it short, one line per item.",
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat"],
+            "times": ["07:00"],
         },
     },
     "ru": {
         "key": "front-desk",
         "title": "Приёмка на Московском",
         "founder": "4",
-        "members": ["5", "6"],
+        "members": ["6", "29"],
         "grant": "junior",
         "posts": [
-            ("4", "Доброе утро. Второй пост с утра занят переходящей заменой тормозов, первые окна оставляем под быструю проверку."),
-            ("6", "Принято, Сергей Анатольевич. Возьму раннюю приёмку и до 9:00 разберу список на обратный звонок."),
-            ("5", "Хорошо. Заезды без записи беру на себя, если понадобится контрольная поездка — позову Михалыча."),
+            ("4", "Доброе утро. Второй пост с 9:00 занят вчерашней машиной — не закончили тормоза. Первые окна без записи оставляем под быстрый осмотр."),
+            ("6", "Хорошо, Сергей Анатольевич. Возьму утренние заезды и до 10:00 разберу список обратных звонков."),
+            ("29", "Хорошо. Машины без записи беру на себя. Если понадобится контрольная поездка — позову Михалыча."),
         ],
         "task": {
-            "name": "Утренняя передача смены",
-            "prompt": "По будням перед открытием выведи сегодняшние смены на Московском шоссе и открытые задачи на доске со сроком на сегодня для приёмки. Коротко, по строке на пункт.",
-            "days": ["mon", "tue", "wed", "thu", "fri"],
+            "name": "Передача смены на приёмке",
+            "prompt": "Каждый день перед открытием покажи смены на сегодня на Московском шоссе и открытые задачи для приёмки на доске со сроком сегодня. Коротко, по строке на пункт.",
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
             "times": ["08:30"],
         },
     },
 }
 DIRECT_SEED = {
     "en": {
-        "key": "2-4",
+        "key": "2-22",
         "owner": "2",
-        "peer": "4",
+        "peer": "22",
         "posts": [
-            ("2", "Greg, did Marcus send the supplier switch dates for Charlotte Pike yet?"),
-            ("4", "Not yet. I'll check with Marcus before noon and update the card."),
+            ("2", "Dale, do you have the supplier switch dates for Charlotte Pike yet? Marcus is ready to take the orders."),
+            ("22", "Not yet. I'll check with Marcus and update the card."),
         ],
     },
     "ru": {
-        "key": "2-4",
+        "key": "2-22",
         "owner": "2",
-        "peer": "4",
+        "peer": "22",
         "posts": [
-            ("2", "Сергей, Павел уже прислал сроки перевода казанского сервиса на нашего поставщика?"),
-            ("4", "Пока нет. Уточню у Павла до обеда и обновлю карточку."),
+            ("2", "Ринат Фаридович, у вас уже есть сроки перевода Технической на нашего поставщика? Мещеряков готов забрать заказы."),
+            ("22", "Пока нет. Уточню у Мещерякова и обновлю карточку."),
         ],
     },
 }
@@ -959,10 +959,13 @@ def shared_chats(c):
     people, in the seed's cast and voices."""
     from traciora.core.system_ids import digit_free_id
 
-    cfg, who, ranks = c["cfg"], c["who"], c["ranks"]
-    prev = worked(c["a"], 4, c["a"]["T"].date(), -1)
+    cfg, ranks = c["cfg"], c["ranks"]
     g = GROUP_SEED[cfg]
-    g_at = hour(c, f"group:{g['key']}", c["home"], prev)
+    g_people = (int(g["founder"]), *(int(s) for s in g["members"]))
+    g_prev = c["a"]["T"].date() - dt.timedelta(1)
+    while not all(c["a"]["works"](s, g_prev) for s in g_people):
+        g_prev -= dt.timedelta(1)
+    g_at = hour(c, f"group:{g['key']}", c["home"], g_prev)
     group = {
         "key": g["key"],
         "thread_id": digit_free_id("thr", raw=ids.uuid("group", g["key"], cfg).bytes),
@@ -976,7 +979,8 @@ def shared_chats(c):
         "task": dict(g["task"]),
     }
     d = DIRECT_SEED[cfg]
-    d_at = hour(c, f"direct:{d['key']}", c["home"], prev)
+    d_prev = worked(c["a"], int(d["peer"]), c["a"]["T"].date(), -1)
+    d_at = hour(c, f"direct:{d['key']}", c["home"], d_prev)
     direct = {
         "key": d["key"],
         "thread_id": digit_free_id("thr", raw=ids.uuid("direct", d["key"], cfg).bytes),
