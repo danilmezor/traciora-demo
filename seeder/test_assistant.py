@@ -212,3 +212,66 @@ def test_shared_chats_match_roster_hours_and_story(cfg):
     # 5. Banned Russian noun «перезвон» never appears.
     all_texts = [g["title"], g["task"]["name"], g["task"]["prompt"], *(p["text"] for p in g["posts"] + d["posts"])]
     assert not any(re.search(r"(?i)\bперезвон(?:а|у|ом|е|ы|ов|ам|ами|ах)?\b", t) for t in all_texts)
+
+
+@pytest.mark.parametrize("cfg", ("en", "ru"))
+def test_chat_story_facts_timings_and_assets(cfg):
+    """The rich chat story agrees with vendors, catalogue, shift requests, group window and product copy rules."""
+    from seeder import chat_story
+
+    c, built, _ = build(cfg)
+    (g,) = built["group_chats"]
+    planned = chat_story.plan(cfg, c, g)
+    data = planned["data"]
+
+    # 1. Supplier exists in vendors.json and every slip part number exists in catalogue.json.
+    vendors = {v["id"]: v for v in inputs.load("vendors.json")[cfg]}
+    assert data["slip"]["vendor_id"] in vendors
+    cat_pns = {
+        opt["part_number"]
+        for job in inputs.load("catalogue.json")["jobs"]
+        for line in job[cfg]["parts"]
+        for opt in line["options"]
+        if opt.get("part_number")
+    }
+    short_lines = [row for row in data["slip"]["lines"] if row["delivered"] < row["ordered"]]
+    assert len(short_lines) == 1 and short_lines[0].get("short") is True
+    for row in data["slip"]["lines"]:
+        assert row["part_number"] in cat_pns, f"{cfg} slip part {row['part_number']} missing from catalogue.json"
+
+    # 2. Slip PNG renders deterministically under 150 kB; PPTX renders cleanly.
+    slip_a = chat_story.render_slip_png(cfg, planned["group_day"])
+    slip_b = chat_story.render_slip_png(cfg, planned["group_day"])
+    assert slip_a == slip_b and slip_a.startswith(b"\x89PNG") and len(slip_a) <= chat_story.MAX_SLIP_BYTES
+    pptx = chat_story.render_call_guide_pptx(cfg, c["a"])
+    assert pptx.startswith(b"PK") and len(pptx) > 1000
+
+    # 3. Group continuation stays strictly before the earliest deadline in the group's first three posts and before T.
+    deadlines = [dt.time(int(h), int(m)) for post in g["posts"][1:] for h, m in re.findall(r"\b(\d{1,2}):(\d{2})\b", post["text"])]
+    assert planned["answer_at"] < c["T"]
+    assert planned["answer_at"].astimezone(c["home"]).time() < min(deadlines)
+    grp = data["group"]
+    group_members = {g["founder"], *g["members"]}
+    assert {grp["photo_post"]["slot"], grp["quote_reply"]["slot"], grp["quote_reply"]["mention_slot"],
+            grp["reaction"]["slot"], grp["file_post"]["slot"], grp["assistant_question"]["slot"]} <= group_members
+    assert grp["reaction"]["slot"] not in (grp["photo_post"]["slot"], grp["quote_reply"]["slot"])
+    assert grp["quote_reply"]["quote_excerpt"] in grp["photo_post"]["text"]
+
+    # 4. Long job and Home check-in resolve cleanly with zero templates and reference real open shift requests.
+    lj, hc = planned["long_job"], planned["home_checkin"]
+    assert lj["ended_at"] < hc["at"] < c["T"]
+    resolved_texts = [lj["request"], lj["together"], lj["answer"], *(j["outcome"] for j in lj["jobs"]), hc["text"]]
+    assert not any("{{" in t for t in resolved_texts)
+    open_reqs = {r["id"] for r in inputs.load(f"workday/{cfg}/shift_requests.json")["requests"] if r["status"] == "open"}
+    assert set(data["home_checkin"]["shift_request_ids"]) <= open_reqs
+
+    # 5. Copy hygiene: no banned Russian noun «перезвон», no Chatwoot.
+    all_texts = [
+        data["slip"]["title"], data["slip"]["footer"],
+        grp["photo_post"]["text"], grp["quote_reply"]["text"], grp["file_post"]["text"],
+        grp["assistant_question"]["text"], planned["answer_text"],
+        grp["board_card"]["title"], grp["board_card"]["description"],
+        *resolved_texts,
+    ]
+    assert not any(re.search(r"(?i)\bперезвон(?:а|у|ом|е|ы|ов|ам|ами|ах)?\b", t) for t in all_texts)
+    assert not any("chatwoot" in t.lower() for t in all_texts)

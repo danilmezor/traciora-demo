@@ -26,6 +26,8 @@ Ledger rows are `ledger.json` keys; every value below that rests on a row names 
 | `TRACIORA_FEATURE_PHONECALLS` | true | true | S1, S3, S4, S6, S8, S13 |
 | `TRACIORA_FEATURE_CHATWOOT` | true | true | the conversations store; S6, S7, S13 |
 | `TRACIORA_FEATURE_TELEGRAM` | true | true | needed for the Telegram customer channel (ledger `conv.channels`); the staff bot stays off, below |
+| `TRACIORA_FEATURE_PERSISTENT_ASSISTANT` + `TRACIORA_PERSISTENT_ASSISTANT_ENABLED` | true + true | true + true | the personal assistant ships off; slot 4's Home chat, its longer job and its check-in (`assistant/*/chat_story.json`) show only with it on |
+| `TRACIORA_PERSISTENT_PASSES_ENABLED` | false (default) | false (default) | scheduled checks call a model by themselves; the seeded check-in stands for them |
 | `TRACIORA_FEATURE_MEMORY` + `TRACIORA_MEMORY_ENABLED` | true + true | true + true | memory ships off; S2.4, S4.4, S4.5, design 4.5 |
 | `TRACIORA_FEATURE_KNOWLEDGE` | true | true | S8.3, S12, the website assistant's answers (S7) |
 | `TRACIORA_FEATURE_PII` | true | true | personal-data protection, section below |
