@@ -45,7 +45,7 @@ from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from seeder import clock, ids, inputs, manifest, tenant
+from seeder import chat_story, clock, ids, inputs, manifest, tenant
 from seeder.core import gaps
 
 UTC = dt.timezone.utc
@@ -1250,6 +1250,7 @@ def step(cfg, client_id, replace):
         last_post = g["posts"][-1]["at"]
         _backdate_thread(thread_db.connection, sid, g["at"], [p["at"] for p in g["posts"]], read_at=last_post + GAP)
         rows += 1 + len(g["posts"])
+        rows += chat_story.write(cfg, client_id, c, g)
     for d in built["direct_chats"]:
         sid, owner, peer = d["thread_id"], owner_of(d["owner"]), owner_of(d["peer"])
         with transaction(thread_db.connection) as cur:
@@ -1298,6 +1299,7 @@ def reset(cfg, client_id):
     from traciora.core.auth.thread_address import transaction
     from traciora.core.core_db.engine import connect, tenant_dsn
 
+    chat_story.reset(client_id)
     mine = [own(c) for c in ("en", "ru")]
     pick = lambda key: [x for m in mine for x in m[key]]  # noqa: E731
     with connect(tenant_dsn(client_id)) as conn:

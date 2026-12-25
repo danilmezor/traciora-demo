@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from seeder import assistant, ids, inputs, manifest  # noqa: E402
+from seeder import assistant, chat_story, ids, inputs, manifest  # noqa: E402
 
 
 def agreements(cfg, a, resolved):
@@ -57,15 +57,19 @@ def main():
     parser.add_argument("--client-id", default="demo")
     args = parser.parse_args()
     from traciora.core import thread_db
-    from traciora.core.agents import thread_grant
+    from traciora.core.agents import group_cards, pass_details, thread_grant, thread_posts
+    from traciora.core.agents.agent_memory import ATTACHMENT_LINEAGE_KEY
     from traciora.core.agents.thread_store import _Transcript
-    from traciora.core.auth import direct_chats
+    from traciora.core.attachments.contracts import ConversationRef
+    from traciora.core.attachments.service import AttachmentService
+    from traciora.core.auth import direct_chats, home as home_auth
     from traciora.core.auth.manager import AuthManager
     from traciora.core.auth.thread_address import Owner, transaction
     from traciora.core.commands.memory import PCOL
     from traciora.core.memory.store import COL
     from traciora.core.security import envelope
     from traciora.core.system_ids import digit_free_id
+    from traciora.core.thread_db import reactions
     from traciora.core.tools.workspace.scheduled_tasks import delivery, group_rules, repeating
     from traciora.core.tools.workspace.scheduled_tasks.tasks import read_stored_text
 
@@ -151,8 +155,72 @@ def main():
     for g in built["group_chats"]:
         founder = owner_of(g["founder"])
         snap = _Transcript(thread_db.connection, g["thread_id"], founder).snapshot(g["thread_id"])
-        if not snap.is_group or snap.title != g["title"] or len(snap.visible) != len(g["posts"]):
-            wrong.append(f"group chat {g['key']}: differs")
+        story_own = chat_story.own_ids(args.cfg)
+        story_data = chat_story.load(args.cfg)
+        if not snap.is_group or snap.title != g["title"] or len(snap.visible) != len(g["posts"]) + 5:
+            wrong.append(f"group chat {g['key']}: differs (visible={len(snap.visible)}, want={len(g['posts']) + 5})")
+        else:
+            added = snap.visible[len(g["posts"]):]
+            photo_rec, quote_rec, file_rec, q_rec, a_rec = added
+            photo_val = photo_rec.value()
+            file_val = file_rec.value()
+            att_service = AttachmentService()
+            for label, rec_val, want_id, owner_slot in (
+                ("photo", photo_val, story_own["attachments"][0], story_data["group"]["photo_post"]["slot"]),
+                ("file", file_val, story_own["attachments"][1], story_data["group"]["file_post"]["slot"]),
+            ):
+                got_ids = (rec_val.get("additional_kwargs") or {}).get(ATTACHMENT_LINEAGE_KEY) or []
+                if got_ids != [want_id]:
+                    wrong.append(f"group chat {g['key']}: {label} attachment ids {got_ids!r} != [{want_id!r}]")
+                else:
+                    ref = ConversationRef("group", g["thread_id"], owner_of(owner_slot).manager_id)
+                    att = att_service.get(want_id, ref)
+                    if not att.readable or att.linkage.value != "linked":
+                        wrong.append(f"group chat {g['key']}: {label} attachment {want_id} not readable/linked")
+                    stored_texts.append(att.filename)
+            with transaction(thread_db.connection) as cur:
+                from traciora.core.agents import thread_projection
+                from traciora.core.common.thread_visibility import ReaderAccess
+
+                f_slot = g["founder"]
+                f_access = ReaderAccess(
+                    person_id=founder.person_id,
+                    manager_id=founder.manager_id,
+                    rank=who[f_slot]["rank"],
+                    sites=frozenset(who[f_slot]["sites"]),
+                )
+                reader_facts = thread_projection.load_context(
+                    cur, g["thread_id"], founder,
+                    group_publication=snap.group_publication,
+                    record_ids=[photo_rec.record_id],
+                    reader_access=f_access,
+                )
+                quotes = thread_posts.read_quotes(
+                    cur, g["thread_id"], founder, founder, snap.group_publication, [quote_rec.record_id],
+                    reader_facts=reader_facts,
+                )
+                mentions = thread_posts.read_mentions(cur, g["thread_id"], [quote_rec.record_id, q_rec.record_id])
+                react_map = reactions.summaries(cur, g["thread_id"], founder.person_id, [photo_rec.record_id])
+                card_map = group_cards.read(cur, g["thread_id"], founder, [a_rec.record_id])
+            q_item = quotes.get(quote_rec.record_id)
+            if q_item is None or not q_item.visible or q_item.quoted_record_id != photo_rec.record_id:
+                wrong.append(f"group chat {g['key']}: quote reply missing or wrong target")
+            else:
+                stored_texts.append(q_item.text or "")
+            if not any(m.kind == "person" and str(m.person_id) == who[story_data["group"]["quote_reply"]["mention_slot"]]["person"]
+                       for m in mentions.get(quote_rec.record_id, ())):
+                wrong.append(f"group chat {g['key']}: person mention missing on quote reply")
+            if not any(m.kind == "assistant" for m in mentions.get(q_rec.record_id, ())):
+                wrong.append(f"group chat {g['key']}: assistant mention missing on question")
+            chips = react_map.get(photo_rec.record_id, [])
+            if not any(ch["emoji"] == story_data["group"]["reaction"]["emoji"] and ch["count"] >= 1 for ch in chips):
+                wrong.append(f"group chat {g['key']}: reaction missing on photo post")
+            cards = card_map.get(a_rec.record_id, ())
+            if len(cards) != 1 or cards[0].status != "done" or (cards[0].result or {}).get("task_id") != story_own["card_id"]:
+                wrong.append(f"group chat {g['key']}: settled group task card missing or wrong")
+            else:
+                stored_texts.append(json.dumps(cards[0].request, ensure_ascii=False))
+            stored_texts += [json.dumps(r.value(), ensure_ascii=False) for r in added]
         with transaction(thread_db.connection) as cur:
             grant = thread_grant.get_grant(cur, g["thread_id"])
         if grant is None or not grant.assistant_present or grant.grant_rank != g["grant_rank"]:
@@ -160,6 +228,55 @@ def main():
         listed = group_rules.listing(thread_db.connection, founder, g["thread_id"], rank_by_manager.get) or []
         if len(listed) != (1 if g.get("task") else 0):
             wrong.append(f"group chat {g['key']}: expected group scheduled task")
+    # Home thread: finished longer job + unread check-in
+    story_own = chat_story.own_ids(args.cfg)
+    story_data = chat_story.load(args.cfg)
+    slot4 = owner_of(story_data["home_checkin"]["owner_slot"])
+    home_sid = story_own["home_thread_id"]
+    with transaction(thread_db.connection) as cur:
+        cur.execute("SELECT thread_id FROM chat.home WHERE person_id = %s AND manager_id = %s",
+                    (slot4.person_id, slot4.manager_id))
+        hrow = cur.fetchone()
+    if hrow is None or hrow["thread_id"] != home_sid:
+        wrong.append(f"home thread: missing or wrong id (got {hrow})")
+    else:
+        hsnap = _Transcript(thread_db.connection, home_sid, slot4).snapshot(home_sid)
+        if len(hsnap.visible) != 3:
+            wrong.append(f"home thread: expected 3 visible messages, got {len(hsnap.visible)}")
+        else:
+            job_q, job_a, checkin = hsnap.visible
+            job_activity = (job_a.value().get("additional_kwargs") or {}).get("activity") or {}
+            if len(job_activity.get("jobs") or ()) != len(story_data["long_job"]["jobs"]) or not job_activity.get("jobs_total"):
+                wrong.append("home thread: finished side-job record missing or wrong count")
+            hc_kwargs = checkin.value().get("additional_kwargs") or {}
+            if hc_kwargs.get("pass_id") != story_own["pass_id"]:
+                wrong.append("home thread: check-in pass_id mismatch")
+            with transaction(thread_db.connection) as cur:
+                if not pass_details.still_current(cur, slot4, home_sid, uuid.UUID(story_own["pass_id"])):
+                    wrong.append("home thread: check-in subject is not still_current")
+                pdet = pass_details.read(cur, slot4, uuid.UUID(story_own["pass_id"]))
+                if not pdet or len(pdet.get("tools") or ()) != len(story_data["home_checkin"]["tools"]):
+                    wrong.append("home thread: pass_details missing or wrong tool count")
+            stored_texts += [json.dumps(r.value(), ensure_ascii=False) for r in hsnap.visible]
+        with transaction(thread_db.connection) as cur:
+            cur.execute(
+                "SELECT 1 FROM chat.thread_member WHERE thread_id = %s AND person_id = %s"
+                " AND replied_at IS NOT NULL AND (read_at IS NULL OR read_at < replied_at)",
+                (home_sid, slot4.person_id),
+            )
+            if cur.fetchone() is None:
+                wrong.append("home thread: check-in should be unread for slot 4")
+    # Board card created by chat_story
+    from traciora.core.core_db.engine import connect, tenant_dsn
+    with connect(tenant_dsn(args.client_id)) as core_conn:
+        card_row = core_conn.execute(
+            "SELECT owner_id::text, due_local, location_id::text FROM work.work_item WHERE id = %s",
+            (story_own["card_id"],),
+        ).fetchone()
+        if card_row is None:
+            wrong.append(f"chat_story board card {story_own['card_id']}: missing from work.work_item")
+        elif card_row[0] != who[story_data["group"]["board_card"]["owner_slot"]]["person"]:
+            wrong.append(f"chat_story board card: wrong owner {card_row[0]}")
     for d in built["direct_chats"]:
         owner, peer = owner_of(d["owner"]), owner_of(d["peer"])
         pairs = direct_chats.published_pairs(thread_db.connection, owner)

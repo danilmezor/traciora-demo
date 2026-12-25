@@ -1,0 +1,127 @@
+{
+  "format": "seed-chat-story/1",
+  "configuration": "en",
+  "slip": {
+    "filename": "delivery-slip.png",
+    "vendor_id": "V1",
+    "title": "DELIVERY SLIP",
+    "slip_no": "DS-20418",
+    "delivered_to": "East Main — 2106 East Main St, Chattanooga, TN",
+    "columns": ["Part #", "Description", "Ord.", "Del.", "Note"],
+    "lines": [
+      {"part_number": "QC1222", "description": "Wagner ThermoQuiet front brake pads", "ordered": 4, "delivered": 4, "note": "OK"},
+      {"part_number": "QC1212", "description": "Wagner ThermoQuiet rear brake pads", "ordered": 2, "delivered": 1, "note": "SHORT 1", "short": true},
+      {"part_number": "57047", "description": "WIX oil filter", "ordered": 6, "delivered": 6, "note": "OK"}
+    ],
+    "footer": "1 line short — credit or second run to follow"
+  },
+  "group": {
+    "photo_post": {
+      "slot": "5",
+      "text": "Morning drop from Sequoyah is in — one set of rear pads (QC1212) is short on the slip."
+    },
+    "quote_reply": {
+      "slot": "6",
+      "mention_slot": "4",
+      "quote_excerpt": "one set of rear pads (QC1212) is short on the slip",
+      "text": "@Greg Whitaker saw this on the slip — we're one QC1212 set short for Bay 2. Want a task to call them?"
+    },
+    "reaction": {
+      "slot": "4",
+      "target": "photo_post",
+      "emoji": "👀"
+    },
+    "file_post": {
+      "slot": "6",
+      "source_doc": "team/the-call-in-eight-moves.pptx",
+      "filename": "the-call-in-eight-moves.pptx",
+      "text": "Putting the call guide here too so everyone has the doubt script handy before the morning callbacks."
+    },
+    "assistant_question": {
+      "slot": "4",
+      "text": "@assistant create a task for me to call Sequoyah Parts Supply about the missing QC1212 rear brake pad set. Due today at 14:00."
+    },
+    "assistant_answer": {
+      "text": "Created: \"{title}\", assigned to {owner}, due {due_date} at {due_time} ({site})."
+    },
+    "board_card": {
+      "key": "short-delivery",
+      "title": "Follow up on short QC1212 delivery from Sequoyah",
+      "description": "Morning delivery slip DS-20418 arrived short 1 set of Wagner ThermoQuiet rear brake pads (QC1212) for Bay 2. Confirm whether Sequoyah Parts Supply sends it on the next run or credits the order.",
+      "reason": "Delivery slip was one set short on arrival.",
+      "site": "main",
+      "owner_slot": "4",
+      "asker_slot": "4",
+      "answered_by_slot": "4",
+      "priority": "normal",
+      "due_time": "14:00"
+    }
+  },
+  "long_job": {
+    "owner_slot": "4",
+    "hours_before_t": 19,
+    "duration_seconds": 162,
+    "request": "Pull a full pre-Friday check: East Main's closed orders and revenue last week, company accounts that need a look, and how many cars are still waiting on parts at Charlotte Pike.",
+    "together": "Checked shop, accounts and parts wait",
+    "answer": "Here is the check before Friday's rush.\n\n- **East Main, last week:** {{=orders.closed|site=main|prev_week|n:order/orders}} closed, {{=orders.revenue|site=main|prev_week|money0}} before tax ({{=rec.sold_share|site=main|prev_week|pct}} of recommended jobs sold).\n- **Company accounts:** {{=acct.flagged|terms=yes|at|int}} flagged right now; {{=acct.overdue_money|terms=yes|at|money0}} past due on terms.\n- **Charlotte Pike parts wait:** {{=orders.waiting_parts|site=west|at|n:car/cars}} waiting for parts, longest at {{=orders.waiting_days_max|site=west|at|n:day/days}}.\n\nSource: shop system (orders, recommendations, company statements, order status history).",
+    "jobs": [
+      {
+        "id": "c1",
+        "depth": 1,
+        "name": "East Main last week",
+        "started_offset_s": 4,
+        "took_ms": 68000,
+        "outcome": "{{=orders.closed|site=main|prev_week|n:order/orders}} closed for {{=orders.revenue|site=main|prev_week|money0}} before tax.",
+        "todos": [
+          {"content": "Count closed customer-pay orders at East Main", "status": "completed"},
+          {"content": "Compare inspection recommendation close rate", "status": "completed"}
+        ],
+        "tool_events": [
+          {"id": "j1e1", "name": "execute_sql", "offset_s": 8, "took_s": 22},
+          {"id": "j1e2", "name": "execute_sql", "offset_s": 34, "took_s": 26}
+        ],
+        "sources": ["conversation:erp"]
+      },
+      {
+        "id": "c2",
+        "depth": 1,
+        "name": "Accounts and parts wait",
+        "started_offset_s": 12,
+        "took_ms": 134000,
+        "outcome": "{{=acct.flagged|terms=yes|at|int}} accounts flagged; {{=orders.waiting_parts|site=west|at|n:car/cars}} waiting for parts at Charlotte Pike.",
+        "todos": [
+          {"content": "Check overdue company statements", "status": "completed"},
+          {"content": "Check waiting-parts age at Charlotte Pike", "status": "completed"}
+        ],
+        "tool_events": [
+          {"id": "j2e1", "name": "execute_sql", "offset_s": 18, "took_s": 30}
+        ],
+        "sources": ["conversation:erp", "kb:accounts/company-account-terms.md"]
+      },
+      {
+        "id": "c2/k1",
+        "parent_id": "c2",
+        "depth": 2,
+        "name": "Longest parts wait",
+        "started_offset_s": 54,
+        "took_ms": 58000,
+        "outcome": "Longest open wait at Charlotte Pike is {{=orders.waiting_days_max|site=west|at|n:day/days}}.",
+        "tool_events": [
+          {"id": "j3e1", "name": "execute_sql", "offset_s": 60, "took_s": 28}
+        ],
+        "sources": ["conversation:erp"]
+      }
+    ]
+  },
+  "home_checkin": {
+    "owner_slot": "4",
+    "minutes_before_t": 22,
+    "shift_request_ids": ["R50", "R51"],
+    "subject": {"kind": "shift", "id": "R50", "code": "open"},
+    "text": "Angie Holloway's two time-off requests at Bonny Oaks for her week off starting {{W+1.thu|date}} are still waiting ({{=roster.requests_open|site=home|at|int}} open in total). Want me to draft a counter cover plan so you can decide on them today?",
+    "tools": [
+      {"name": "who_is_working", "outcome": "returned"},
+      {"name": "show_week", "outcome": "returned"}
+    ]
+  }
+}

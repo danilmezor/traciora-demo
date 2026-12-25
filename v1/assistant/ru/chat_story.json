@@ -1,0 +1,127 @@
+{
+  "format": "seed-chat-story/1",
+  "configuration": "ru",
+  "slip": {
+    "filename": "nakladnaya.png",
+    "vendor_id": "V1",
+    "title": "НАКЛАДНАЯ",
+    "slip_no": "АВ-20418",
+    "delivered_to": "Московское шоссе, 40, Ульяновск",
+    "columns": ["Артикул", "Наименование", "Зак.", "Отгр.", "Примечание"],
+    "lines": [
+      {"part_number": "SP1399", "description": "Sangsin Hi-Q колодки передние", "ordered": 4, "delivered": 4, "note": "ОК"},
+      {"part_number": "SP1401", "description": "Sangsin Hi-Q колодки задние", "ordered": 2, "delivered": 1, "note": "НЕДОВОЗ 1", "short": true},
+      {"part_number": "W 811/80", "description": "MANN-FILTER фильтр масляный", "ordered": 6, "delivered": 6, "note": "ОК"}
+    ],
+    "footer": "Недовоз по 1 позиции — довозом или зачётом"
+  },
+  "group": {
+    "photo_post": {
+      "slot": "29",
+      "text": "Привезли утреннюю поставку от «АвтоДеталь-Венец» — по накладной не хватает одного комплекта задних колодок (SP1401)."
+    },
+    "quote_reply": {
+      "slot": "6",
+      "mention_slot": "4",
+      "quote_excerpt": "не хватает одного комплекта задних колодок (SP1401)",
+      "text": "@Сергей Анатольевич Мельников, по накладной не хватает одного комплекта SP1401 для второго поста. Поставим задачу на уточнение?"
+    },
+    "reaction": {
+      "slot": "4",
+      "target": "photo_post",
+      "emoji": "👀"
+    },
+    "file_post": {
+      "slot": "6",
+      "source_doc": "team/the-call-in-eight-moves.pptx",
+      "filename": "the-call-in-eight-moves.pptx",
+      "text": "Скину сюда же памятку по звонкам — перед утренними обратными звонками пригодится разбор сомнений по цене."
+    },
+    "assistant_question": {
+      "slot": "4",
+      "text": "@assistant поставь мне задачу: позвонить в «АвтоДеталь-Венец» по недостающему комплекту задних колодок SP1401. Срок — сегодня в 14:00."
+    },
+    "assistant_answer": {
+      "text": "Создано: «{title}», ответственный — {owner}, срок — {due_date} в {due_time} ({site})."
+    },
+    "board_card": {
+      "key": "short-delivery",
+      "title": "Уточнить недовоз SP1401 у «АвтоДеталь-Венец»",
+      "description": "По утренней накладной АВ-20418 не довезли 1 комплект задних тормозных колодок Sangsin Hi-Q (SP1401) для второго поста. Уточнить у «АвтоДеталь-Венец», привезут следующим рейсом или сделают зачёт.",
+      "reason": "При приёмке обнаружен недовоз по одной позиции.",
+      "site": "main",
+      "owner_slot": "4",
+      "asker_slot": "4",
+      "answered_by_slot": "4",
+      "priority": "normal",
+      "due_time": "14:00"
+    }
+  },
+  "long_job": {
+    "owner_slot": "4",
+    "hours_before_t": 19,
+    "duration_seconds": 162,
+    "request": "Сделай полную проверку перед пятницей: закрытые наряды и выручка на Московском за прошлую неделю, корпоративные клиенты под контролем и сколько машин ждёт запчасти на Технической.",
+    "together": "Проверены наряды, клиенты и ожидание запчастей",
+    "answer": "Вот сводка перед пятницей.\n\n— **Московское шоссе, прошлая неделя:** закрыто {{=orders.closed|site=main|prev_week|n:наряд/наряда/нарядов}} на {{=orders.revenue|site=main|prev_week|money0}} с НДС (продано рекомендаций: {{=rec.sold_share|site=main|prev_week|pct}}).\n— **Корпоративные клиенты:** требуют внимания {{=acct.flagged|terms=yes|at|int}}; просрочено счетов на {{=acct.overdue_money|terms=yes|at|money0}} с НДС.\n— **Техническая, ожидание запчастей:** {{=orders.waiting_parts|site=west|at|n:машина/машины/машин}}, самая долгая стоит {{=orders.waiting_days_max|site=west|at|n:день/дня/дней}}.\n\nИсточник: учётная программа (наряды, рекомендации, счета клиентов, история статусов).",
+    "jobs": [
+      {
+        "id": "c1",
+        "depth": 1,
+        "name": "Московское за прошлую неделю",
+        "started_offset_s": 4,
+        "took_ms": 68000,
+        "outcome": "Закрыто {{=orders.closed|site=main|prev_week|n:наряд/наряда/нарядов}} на {{=orders.revenue|site=main|prev_week|money0}} с НДС.",
+        "todos": [
+          {"content": "Посчитать закрытые клиентские наряды на Московском", "status": "completed"},
+          {"content": "Проверить долю проданных рекомендаций", "status": "completed"}
+        ],
+        "tool_events": [
+          {"id": "j1e1", "name": "execute_sql", "offset_s": 8, "took_s": 22},
+          {"id": "j1e2", "name": "execute_sql", "offset_s": 34, "took_s": 26}
+        ],
+        "sources": ["conversation:erp"]
+      },
+      {
+        "id": "c2",
+        "depth": 1,
+        "name": "Клиенты и ожидание запчастей",
+        "started_offset_s": 12,
+        "took_ms": 134000,
+        "outcome": "Клиентов под контролем: {{=acct.flagged|terms=yes|at|int}}; на Технической ждут запчасти {{=orders.waiting_parts|site=west|at|n:машина/машины/машин}}.",
+        "todos": [
+          {"content": "Проверить просроченные счета клиентов с договором", "status": "completed"},
+          {"content": "Проверить срок ожидания запчастей на Технической", "status": "completed"}
+        ],
+        "tool_events": [
+          {"id": "j2e1", "name": "execute_sql", "offset_s": 18, "took_s": 30}
+        ],
+        "sources": ["conversation:erp", "kb:accounts/company-account-terms.md"]
+      },
+      {
+        "id": "c2/k1",
+        "parent_id": "c2",
+        "depth": 2,
+        "name": "Самое долгое ожидание",
+        "started_offset_s": 54,
+        "took_ms": 58000,
+        "outcome": "Максимальное ожидание на Технической — {{=orders.waiting_days_max|site=west|at|n:день/дня/дней}}.",
+        "tool_events": [
+          {"id": "j3e1", "name": "execute_sql", "offset_s": 60, "took_s": 28}
+        ],
+        "sources": ["conversation:erp"]
+      }
+    ]
+  },
+  "home_checkin": {
+    "owner_slot": "4",
+    "minutes_before_t": 22,
+    "shift_request_ids": ["R50", "R51"],
+    "subject": {"kind": "shift", "id": "R50", "code": "open"},
+    "text": "У Светланы Юрьевны Демидовой на Инженерном всё ещё открыты обе заявки на отгул с {{W+1.thu|date_gen}} (всего открытых заявок: {{=roster.requests_open|site=home|at|int}}). Подготовить план замены на приёмке, чтобы вы могли решить по ним сегодня?",
+    "tools": [
+      {"name": "who_is_working", "outcome": "returned"},
+      {"name": "show_week", "outcome": "returned"}
+    ]
+  }
+}
