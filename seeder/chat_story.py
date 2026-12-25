@@ -97,7 +97,7 @@ def own_ids(cfg: str) -> dict:
         "card_id": str(ids.uuid("chat-story-card", data["group"]["board_card"]["key"], cfg)),
         "group_card_id": str(ids.uuid("group-card", data["group"]["board_card"]["key"], cfg)),
         "attachments": [attachment_id(cfg, SLIP_KEY), attachment_id(cfg, DOC_KEY)],
-        "job_turn_id": str(ids.uuid("home-job-turn", "slot4-pre-friday", cfg)),
+        "job_turn_id": str(ids.uuid("home-job-turn", "slot4-week-check", cfg)),
         "checkin_turn_id": str(ids.uuid("home-checkin-turn", "slot4-r50", cfg)),
         "pass_id": str(ids.uuid("home-pass", "slot4-r50", cfg)),
         "question_turn_id": str(ids.uuid("group-q-turn", data["group"]["board_card"]["key"], cfg)),
@@ -155,7 +155,7 @@ def render_slip_png(cfg: str, slip_date: dt.date) -> bytes:
     d.text((34, 54), f"{vendor['city']}  ·  {vendor['phone']}", fill=muted, font=f_small)
     d.text((pw - 34, 26), data["title"], fill=ink, font=f_title, anchor="ra")
     slip_date_text = slip_date.strftime("%Y-%m-%d") if cfg == "en" else slip_date.strftime("%d.%m.%Y")
-    d.text((pw - 34, 62), f"#{data['slip_no']}  ·  {slip_date_text}", fill=muted, font=f_small, anchor="ra")
+    d.text((pw - 34, 62), f"{'#' if cfg == 'en' else '№ '}{data['slip_no']}  ·  {slip_date_text}", fill=muted, font=f_small, anchor="ra")
 
     d.line([(34, 92), (pw - 34, 92)], fill=ink, width=2)
     to_label = "To: " if cfg == "en" else "Получатель: "
@@ -290,15 +290,16 @@ def plan(cfg: str, c: dict, group: dict) -> dict:
     hc = data["home_checkin"]
     hc_owner = c["who"][hc["owner_slot"]]
     hc_at = c["T"] - dt.timedelta(minutes=hc["minutes_before_t"])
-    hc_text = assistant.fill(c, hc["text"], hc_at.astimezone(hc_owner["zone"]).date(), "chat-story:home-checkin", hc_at, hc_owner["zone"])
+    week_off = assistant.date_text(cfg, c["a"]["week_off"], "day" if cfg == "en" else "date_gen")
+    hc_text = assistant.fill(c, hc["text"].replace("{week_off}", week_off), hc_at.astimezone(hc_owner["zone"]).date(), "chat-story:home-checkin", hc_at, hc_owner["zone"])
 
     card = g["board_card"]
     owner_name = c["names"][str(ids.uuid("person", card["owner_slot"], cfg))]
     answer_text = g["assistant_answer"]["text"].format(
         title=card["title"],
         owner=owner_name,
-        due_date=assistant.date_text(cfg, g_day, "date" if cfg == "en" else "date_gen"),
-        due_time=due_hm,
+        due_date=assistant.date_text(cfg, g_day, "day" if cfg == "en" else "date_gen"),
+        due_time=assistant.clock_text(cfg, due_local),
         site=place["name"],
     )
     return {
